@@ -1,0 +1,166 @@
+{
+  "project_name": "cliclook",
+  "domain": "Hybrid Social Crowdfunding & Fintech Mobile App",
+  "target_audience": "African / DRC innovators (18-35), investors, and community",
+  "theme_and_archetype": {
+    "theme": "Dark-first (MANDATORY)",
+    "archetype": "Archetype 5: Jewel & Luxury (Cinematic, Moody, Premium) mixed with Earthy/Organic African Accents",
+    "rationale": "Fintech requires a high-trust, premium aesthetic. Dark mode reduces glare for vertical video feeds (like TikTok) while creating a cinematic backdrop that elevates young African innovation."
+  },
+  "colors": {
+    "background": {
+      "default": "#0B0C10",
+      "surface": "#161922",
+      "surface_elevated": "#202430",
+      "glass": "rgba(22, 25, 34, 0.75)"
+    },
+    "brand": {
+      "primary": "#E6A841",
+      "primary_muted": "rgba(230, 168, 65, 0.2)",
+      "secondary": "#D9603B"
+    },
+    "fintech_status": {
+      "success": "#22C55E",
+      "warning": "#F59E0B",
+      "error": "#EF4444",
+      "locked": "#6B7280"
+    },
+    "text": {
+      "primary": "#FFFFFF",
+      "secondary": "#9CA3AF",
+      "tertiary": "#6B7280",
+      "inverse": "#0B0C10"
+    },
+    "borders": {
+      "default": "rgba(255, 255, 255, 0.1)",
+      "focus": "#E6A841"
+    },
+    "tiers": {
+      "bronze": "#CD7F32",
+      "silver": "#C0C0C0",
+      "gold": "#FFD700",
+      "platinum": "#E5E4E2"
+    }
+  },
+  "typography": {
+    "rules": {
+      "anti_default": "BANNED: Inter, Roboto. DO NOT USE. Avoid generic tech fonts.",
+      "pairing": "Outfit (Headings - Bold, Geometric) + Manrope (Body - Clean, Readable for dense fintech data)"
+    },
+    "scales": {
+      "h1_hero": "text-4xl md:text-5xl font-black tracking-tight text-white",
+      "h2_section": "text-2xl md:text-3xl font-bold tracking-tight text-white",
+      "h3_card": "text-xl font-bold text-white",
+      "body_lg": "text-base md:text-lg font-medium text-gray-300",
+      "body_sm": "text-sm text-gray-400",
+      "overline": "text-xs font-bold uppercase tracking-widest text-primary"
+    }
+  },
+  "layout_and_spacing": {
+    "philosophy": "Generous spacing. Bento grids for discovery. Edge-to-edge for video feeds.",
+    "spacing_scale": {
+      "xs": "4px",
+      "sm": "8px",
+      "md": "16px",
+      "lg": "24px",
+      "xl": "32px",
+      "2xl": "48px"
+    },
+    "border_radius": {
+      "sm": "8px",
+      "md": "12px",
+      "lg": "16px",
+      "pill": "9999px"
+    },
+    "shadows_and_elevation": {
+      "glass": "backdrop-blur-xl bg-surface/75 border border-white/10",
+      "card_lift": "shadow-[0_8px_30px_rgba(0,0,0,0.5)]"
+    }
+  },
+  "components": {
+    "vertical_video_feed": {
+      "container": "Full height (100vh), snap scrolling.",
+      "overlay": "Gradient block at the bottom (rgba(0,0,0,0) to rgba(0,0,0,0.9)) for text legibility. Max 40% height.",
+      "actions": "Right-aligned vertical stack: Avatar, Like (1pt), Comment (2pt), Subscribe (5pt), Share (8pt), Donate. Use Lucide icons.",
+      "project_info": "Bottom-aligned. Title (Outfit H3), Domain tag, Support Score Counter, Funding Progress Bar."
+    },
+    "funding_progress_bar": {
+      "track": "bg-white/10 h-2 rounded-full overflow-hidden",
+      "indicator": "bg-primary h-full rounded-full",
+      "locked_state": "If objective not met, show a subtle 'lock' icon next to the raised amount. Withdraw CTA must be disabled."
+    },
+    "tier_badges": {
+      "style": "Minimalist circular icons with gradient fills matching tier colors. Use a subtle glow effect (`shadow-lg`).",
+      "bronze": "Border: #CD7F32, Background: rgba(205, 127, 50, 0.1)",
+      "silver": "Border: #C0C0C0, Background: rgba(192, 192, 192, 0.1)",
+      "gold": "Border: #FFD700, Background: rgba(255, 215, 0, 0.1)",
+      "platinum": "Border: #E5E4E2, Background: rgba(229, 228, 226, 0.1)"
+    },
+    "support_score_counter": {
+      "style": "Live rolling numbers. Font: Outfit Black. Color: Primary (#E6A841). Include a small 'flame' or 'spark' SVG icon next to it."
+    },
+    "donation_modal": {
+      "layout": "Bottom sheet modal (ActionSheet style). Glassmorphism background.",
+      "options": "Tabs for: Direct Donate, Reward Tiers. High-contrast CTA buttons."
+    },
+    "tab_bar": {
+      "style": "Floating at the bottom, margin 16px from edges, rounded-pill. Glassmorphism dark background. Active tab icon colored #E6A841."
+    },
+    "buttons": {
+      "primary": "bg-primary text-inverse rounded-pill py-3 px-6 font-bold flex flex-row justify-center items-center",
+      "secondary": "bg-surface_elevated text-white border border-white/10 rounded-pill py-3 px-6 font-bold"
+    }
+  },
+  "screen_blueprints": {
+    "splash": "Deep Obsidian background (#0B0C10). Central cliclook logo. Minimalist loading pulse.",
+    "onboarding": "3 swipeable screens. Immersive full-screen background images with 50% black gradient overlay. Bold typography emphasizing 'Valorizing African Innovation'.",
+    "home_feed": "TikTok-style full-screen video player. Overlay UI elements absolute positioned.",
+    "discover": "Bento grid layout. Horizontal scrollable domain pills (Science, Culture, Sport, Tech, Art). Featured projects in 2x2 grid blocks.",
+    "create_project_wizard": "Step-by-step UI. Clean dark inputs. Focus on rich media upload (videos, images). Toggle for A/B/C/D funding models.",
+    "wallet_investor_dashboard": "Displays 'Total Invested' and 'Wallet Balance'. Includes a visual Visa Card component displaying '4585 0200 0042 2512, 05/26, 207'. Transaction history list with Mobile Money / Stripe tags.",
+    "profile": "Creator view: Avatar, Subscriber count, Support Score breakdown chart, Locked/Unlocked funds status."
+  },
+  "media_and_assets": {
+    "image_urls": [
+      {
+        "category": "onboarding_bg_1",
+        "url": "https://images.unsplash.com/photo-1771412192398-d1b5f6979e89?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwyfHxhZnJpY2FuJTIweW91bmclMjBpbm5vdmF0b3IlMjB0ZWNoJTIwc3R1ZGVudHxlbnwwfHx8fDE3NzgwMTg3NDF8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Young African tech innovator in classroom"
+      },
+      {
+        "category": "onboarding_bg_2",
+        "url": "https://images.unsplash.com/photo-1742339879400-04cae8a582a6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTZ8MHwxfHNlYXJjaHwzfHxhZnJpY2FuJTIwdGVjaCUyMHN0YXJ0dXAlMjB0ZWFtfGVufDB8fHx8MTc3ODAxODc2Nnww&ixlib=rb-4.1.0&q=85",
+        "description": "African startup team working on project"
+      },
+      {
+        "category": "project_placeholder",
+        "url": "https://images.unsplash.com/photo-1731690435374-5d8b4f1a3d47?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MDV8MHwxfHNlYXJjaHwzfHxtb2Rlcm4lMjBtb2JpbGUlMjB2aWRlbyUyMGZlZWQlMjBhcHAlMjB1aXxlbnwwfHx8fDE3NzgwMTg3NDF8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Mobile video feed context"
+      },
+      {
+        "category": "wallet_card_bg",
+        "url": "https://images.unsplash.com/photo-1640027659327-96f1043e4278?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzl8MHwxfHNlYXJjaHwyfHxkYXJrJTIwcHJlbWl1bSUyMHRleHR1cmUlMjBnb2xkJTIwYWNjZW50fGVufDB8fHx8MTc3ODAxODc2Nnww&ixlib=rb-4.1.0&q=85",
+        "description": "Dark premium texture with gold accent for Visa card mock"
+      }
+    ],
+    "icons": "Use 'lucide-react-native'. For badges, render a circular view with borders matching tier colors and center an appropriate icon like Award, Star, or Shield."
+  },
+  "animations_and_interactions": {
+    "video_feed": "Smooth spring-based vertical swiping. Auto-play on focus.",
+    "support_score": "Scale pulse animation when user taps 'Like' or 'Comment'.",
+    "modals": "Slide up from bottom with subtle backdrop dimming (opacity 0 to 0.5) and blur.",
+    "buttons": "Opacity feedback on active press (activeOpacity={0.7})."
+  },
+  "testing": {
+    "attributes": "All interactive elements MUST include testID attribute in React Native (e.g., testID='donate-button', testID='video-feed-item')."
+  },
+  "instructions_to_main_agent": [
+    "This is an Expo React Native application.",
+    "Do NOT use HTML/DOM components (div, span). Use React Native primitives (View, Text, Image, ScrollView, FlatList).",
+    "Implement navigation using react-navigation (Bottom Tabs, Native Stack).",
+    "For styling, you can use NativeWind if configured, otherwise use standard StyleSheet.create with the provided hex colors.",
+    "Install and configure @expo-google-fonts/outfit and @expo-google-fonts/manrope.",
+    "Implement the wallet view utilizing the specific mock Visa card numbers provided.",
+    "Never use generic placeholder image URLs (like via.placeholder.com). ALWAYS use the URLs provided in media_and_assets.image_urls."
+  ]
+}
