@@ -1,0 +1,113 @@
+/**
+ * cliclook — minimal API client. Token stored via expo-secure-store.
+ */
+import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
+
+const BASE_URL = process.env.EXPO_PUBLIC_BACKEND_URL || "";
+const TOKEN_KEY = "cliclook_token";
+
+async function setToken(token: string): Promise<void> {
+  if (Platform.OS === "web") {
+    if (typeof window !== "undefined") window.localStorage?.setItem(TOKEN_KEY, token);
+    return;
+  }
+  await SecureStore.setItemAsync(TOKEN_KEY, token);
+}
+
+async function getToken(): Promise<string | null> {
+  if (Platform.OS === "web") {
+    if (typeof window !== "undefined") return window.localStorage?.getItem(TOKEN_KEY) || null;
+    return null;
+  }
+  return await SecureStore.getItemAsync(TOKEN_KEY);
+}
+
+async function clearToken(): Promise<void> {
+  if (Platform.OS === "web") {
+    if (typeof window !== "undefined") window.localStorage?.removeItem(TOKEN_KEY);
+    return;
+  }
+  await SecureStore.deleteItemAsync(TOKEN_KEY);
+}
+
+async function request<T = any>(
+  path: string,
+  options: { method?: string; body?: any; auth?: boolean } = {}
+): Promise<T> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (options.auth !== false) {
+    const t = await getToken();
+    if (t) headers["Authorization"] = `Bearer ${t}`;
+  }
+  const res = await fetch(`${BASE_URL}/api${path}`, {
+    method: options.method || "GET",
+    headers,
+    body: options.body ? JSON.stringify(options.body) : undefined,
+  });
+  const text = await res.text();
+  let data: any = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  if (!res.ok) {
+    const detail =
+      (data && typeof data === "object" && (data.detail || data.message)) ||
+      (typeof data === "string" ? data : `HTTP ${res.status}`);
+    const msg = Array.isArray(detail)
+      ? detail.map((e: any) => e?.msg || JSON.stringify(e)).join(" ")
+      : String(detail);
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
+export const api = {
+  setToken,
+  getToken,
+  clearToken,
+
+  // auth
+  register: (body: { email: string; password: string; name: string; role?: string }) =>
+    request("/auth/register", { method: "POST", body, auth: false }),
+  login: (body: { email: string; password: string }) =>
+    request("/auth/login", { method: "POST", body, auth: false }),
+  me: () => request("/auth/me"),
+  logout: () => request("/auth/logout", { method: "POST" }),
+  googleSession: (session_id: string) =>
+    request("/auth/google/session", { method: "POST", body: { session_id }, auth: false }),
+
+  // projects
+  feed: (domain?: string) =>
+    request(`/projects/feed${domain && domain !== "Tous" ? `?domain=${encodeURIComponent(domain)}` : ""}`, {
+      auth: false,
+    }),
+  discover: () => request("/projects/discover", { auth: false }),
+  getProject: (id: string) => request(`/projects/${id}`, { auth: false }),
+  createProject: (body: any) => request("/projects", { method: "POST", body }),
+  projectComments: (id: string) => request(`/projects/${id}/comments`, { auth: false }),
+  userProjects: (userId: string) => request(`/users/${userId}/projects`, { auth: false }),
+
+  // interactions
+  interact: (body: { project_id: string; type: string; text?: string }) =>
+    request("/interactions", { method: "POST", body }),
+
+  // donations
+  donate: (body: any) => request("/donations", { method: "POST", body }),
+  myDonations: () => request("/donations/me"),
+
+  // wallet
+  wallet: () => request("/wallet/me"),
+  withdraw: (body: { project_id: string; method: string }) =>
+    request("/wallet/withdraw", { method: "POST", body }),
+
+  // ai
+  aiRecommend: (body?: { user_text?: string }) =>
+    request("/ai/recommendations", { method: "POST", body: body || {} }),
+  aiInsights: () => request("/ai/score-insights", { method: "POST", body: {} }),
+
+  // meta
+  meta: () => request("/meta/config", { auth: false }),
+};
