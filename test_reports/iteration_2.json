@@ -1,0 +1,51 @@
+{
+  "summary": "Iteration 2 — tested cliclook v1.1 (credits system, top-of-month, i18n/6 languages, PCI masking, welcome bonus, daily bonus). Backend: 20/20 new v1.1 tests pass; 46/47 overall pass (the single legacy failure in test_like_idempotent_and_score is data-coupled, not a v1.1 regression — investor already liked the seed project on a previous run). Frontend: all 6 languages render on /language and live-switch UI strings (Langue→Lugha confirmed). /credits screen renders all 5 packages (Étincelle 300, Démarrage 1100, Boost 5750, Champion 13000, Mécène 70000) with correct prices and $10.68 = 10682 credits (1000:1 rate OK). Top3Carousel renders on Discover. Found and fixed one CRITICAL frontend bug: FeedItem used t() without calling useI18n() — crashed the Feed tab with 'ReferenceError: t is not defined'. After fix, feed renders cleanly.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "/api/credits/me", "issue": "Back-fill path in seed_admin (for pre-v1.1 existing users) only updates credit_balance field but does NOT create a parallel 'seed_bonus' credit_transactions row. Older seeded creator/investor accounts will therefore have no seed_bonus ledger entry even though they carry 5000/8000 credits. Not a functional blocker but hurts auditability."},
+      {"endpoint": "/api/credits/gift", "issue": "to_email uses EmailStr — when an invalid-format email is sent, FastAPI returns 422; only format-valid-but-unknown emails produce the expected 404. Behaviour is correct but worth documenting."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "app/(tabs)/index.tsx -> FeedItem", "issue": "FIXED: FeedItem referenced `t(...)` (lines 225/242/246/257/258) without calling useI18n() inside its own scope — caused a full red-screen 'ReferenceError: t is not defined' on the Feed tab. Added `const { t } = useI18n();` at the top of FeedItem. Feed now renders.", "testID": "feed-item-*", "priority": "CRITICAL"}
+    ],
+    "integration_issues": [
+      {"flow": "language sync", "issue": "Unauthenticated calls to POST /api/auth/language return 401 (expected). Client should only sync after login — verify there is no unnecessary sync call before auth. Saw two 401s in logs when hitting /language without a session.", "affected_testIDs": ["language-pick-*"]}
+    ],
+    "design_issues": [
+      {"screen": "/credits", "issues": ["Package cards and daily-bonus button render well on mobile (390x844). Touch targets look >=44px. No visible contrast issues."]},
+      {"screen": "/language", "issues": ["Arabic label rendered RTL inside LTR row — visually fine but could benefit from textAlign:'right' on Arabic row for nicer alignment."]}
+    ],
+    "react_native_issues": [
+      {"component": "multiple", "issue": "Benign Expo/RN deprecation warnings: 'shadow* style props are deprecated. Use boxShadow.' in expo.err.log — not a runtime issue."}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_v11_credits.py",
+    "/app/backend/tests/backend_test.py",
+    "/app/test_reports/pytest/v11_results.xml",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional) When back-filling credit_balance for pre-v1.1 seeded users in seed_admin, also emit a 'seed_bonus' row in credit_transactions so the ledger is complete for all seeded accounts.",
+    "(Optional) In /credits screen add testIDs like `credit-pkg-spark` / `credit-daily-bonus` / `credit-purchase-<key>` for easier automation in future iterations.",
+    "Verify that language POST is only fired after a valid session to avoid the spurious 401s observed on the /language screen.",
+    "Re-run frontend feed smoke test after any future change near FeedItem to catch regressions on the i18n hook."
+  ],
+  "critical_code_review_comments": [
+    "backend/server.py is 1412 lines — consider splitting into modules (auth, credits, projects, ai, donations) for maintainability (>700 LOC threshold).",
+    "FeedItem (frontend) previously missed a useI18n() call; any new child component using t() should follow the hook-per-component pattern."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_v11_credits.py (new)",
+    "/app/frontend/app/(tabs)/index.tsx (added useI18n() inside FeedItem — 1 line)"
+  ],
+  "success_rate": {"backend": "100% v1.1 (20/20), 97.9% overall (46/47)", "frontend": "Language + Credits + Top3 + Feed all OK after fix"},
+  "seed_data_creation": "None. Reused seeded accounts admin/creator/investor. Ephemeral TEST_* users created via /auth/register in tests (welcome_bonus flow).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Daily bonus is UTC-day-idempotent — on any given UTC day the seeded investor account may return already_claimed=true on the very first call of the iteration; assert on IDEMPOTENCY (two calls must agree), not literal first-call credits_added=50. Creator balance drifts down across iterations because tests gift/donate to it — assert balance >= 1000 + seed ledger check instead of ==5000. The /api/credits/gift endpoint validates to_email with pydantic EmailStr: use a well-formed but non-existent address to test the 404 path.",
+  "rca_of_issue": "RCA (FeedItem t-is-not-defined): The top-level Feed component called useI18n() to get `t`, but the inner FeedItem was declared as a separate function outside the closure. When React rendered FeedItem, `t` was resolved at global scope and threw ReferenceError, triggering the full-screen error overlay on the Feed tab. Mitigation: call `const { t } = useI18n();` inside FeedItem itself (as every component that uses t must do). Verified after Expo restart — no more t errors and feed-item testIDs render."
+}

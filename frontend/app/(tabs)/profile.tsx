@@ -20,15 +20,20 @@ import {
   Award,
   Bookmark,
   ChevronRight,
+  Coins,
+  Globe,
 } from "lucide-react-native";
 import { api } from "../../src/api";
 import { useAuth } from "../../src/auth";
+import { useI18n, LANGUAGES } from "../../src/i18n";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 import { TierPill, FundingProgress } from "../../src/components/Badges";
 
 export default function Profile() {
   const router = useRouter();
   const { user, logout } = useAuth();
+  const { t, lang } = useI18n();
+  const langInfo = LANGUAGES.find((l) => l.key === lang);
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [insight, setInsight] = useState<string | null>(null);
@@ -98,47 +103,71 @@ export default function Profile() {
           <Text style={styles.role}>{user.role.toUpperCase()} · {user.email}</Text>
 
           <View style={styles.statsRow}>
-            <Stat icon={<Users color={COLORS.textPrimary} size={16} />} value={user.subscriber_count} label="Abonnés" />
-            <Stat icon={<TrendingUp color={COLORS.primary} size={16} />} value={Math.round(user.total_support_score)} label="SS total" />
-            <Stat icon={<Award color={COLORS.gold} size={16} />} value={projects.length} label="Projets" />
+            <Stat icon={<Users color={COLORS.textPrimary} size={16} />} value={user.subscriber_count} label={t("profile.subscribers")} />
+            <Stat icon={<TrendingUp color={COLORS.primary} size={16} />} value={Math.round(user.total_support_score)} label={t("profile.totalSS")} />
+            <Stat icon={<Award color={COLORS.gold} size={16} />} value={projects.length} label={t("profile.projects")} />
           </View>
+        </View>
+
+        {/* Quick links: Credits + Language */}
+        <View style={styles.linksRow}>
+          <TouchableOpacity testID="profile-credits" style={styles.linkCard} onPress={() => router.push("/credits")} activeOpacity={0.85}>
+            <View style={[styles.linkIcon, { backgroundColor: COLORS.primaryMuted }]}>
+              <Coins color={COLORS.primary} size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.linkTitle}>{t("credits.title")}</Text>
+              <Text style={styles.linkSub}>{(user.credit_balance ?? 0).toLocaleString()} {t("common.credits")}</Text>
+            </View>
+            <ChevronRight color={COLORS.textTertiary} size={18} />
+          </TouchableOpacity>
+          <TouchableOpacity testID="profile-language" style={styles.linkCard} onPress={() => router.push("/language")} activeOpacity={0.85}>
+            <View style={[styles.linkIcon, { backgroundColor: "rgba(34,197,94,0.15)" }]}>
+              <Globe color={COLORS.success} size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.linkTitle}>{t("profile.language")}</Text>
+              <Text style={styles.linkSub}>{langInfo?.flag} {langInfo?.label}</Text>
+            </View>
+            <ChevronRight color={COLORS.textTertiary} size={18} />
+          </TouchableOpacity>
         </View>
 
         {/* AI insights */}
         <View style={styles.actionsRow}>
           <TouchableOpacity testID="profile-ask-coach" style={styles.bigBtn} onPress={askInsights} activeOpacity={0.85}>
             <Sparkles color={COLORS.primary} size={16} />
-            <Text style={styles.bigBtnText}>Coach IA</Text>
+            <Text style={styles.bigBtnText}>{t("profile.coach")}</Text>
           </TouchableOpacity>
           <TouchableOpacity testID="profile-logout" style={styles.bigBtn} onPress={onLogout} activeOpacity={0.85}>
             <LogOut color={COLORS.error} size={16} />
-            <Text style={styles.bigBtnText}>Déconnexion</Text>
+            <Text style={styles.bigBtnText}>{t("profile.logout")}</Text>
           </TouchableOpacity>
         </View>
 
         {insightLoading ? (
           <View style={styles.aiCard}>
             <ActivityIndicator color={COLORS.primary} />
-            <Text style={styles.aiLabel}>Claude analyse tes projets…</Text>
+            <Text style={styles.aiLabel}>{t("profile.coachThinking")}</Text>
           </View>
         ) : insight ? (
           <View style={styles.aiCard} testID="profile-ai-insight">
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
               <Sparkles color={COLORS.primary} size={14} />
-              <Text style={styles.aiTitle}>Insights coach</Text>
+              <Text style={styles.aiTitle}>{t("profile.coachInsight")}</Text>
             </View>
             <Text style={styles.aiText}>{insight}</Text>
           </View>
         ) : null}
 
         {/* My projects */}
-        <Text style={styles.section}>Mes projets</Text>
+        <Text style={styles.section}>{t("profile.myProjects")}</Text>
         {projects.length === 0 ? (
           <View style={styles.empty}>
             <Bookmark color={COLORS.textSecondary} size={22} />
-            <Text style={styles.emptyText}>Aucun projet pour l’instant.</Text>
+            <Text style={styles.emptyText}>{t("profile.noProjects")}</Text>
             <TouchableOpacity testID="profile-create-first" style={styles.emptyBtn} onPress={() => router.push("/(tabs)/create")}>
-              <Text style={styles.emptyBtnText}>Publier mon premier projet</Text>
+              <Text style={styles.emptyBtnText}>{t("profile.firstProject")}</Text>
             </TouchableOpacity>
           </View>
         ) : (
@@ -203,6 +232,11 @@ const styles = StyleSheet.create({
   statLab: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2 },
 
   actionsRow: { flexDirection: "row", gap: SPACING.md, paddingHorizontal: SPACING.lg, marginTop: SPACING.lg },
+  linksRow: { flexDirection: "row", gap: SPACING.md, paddingHorizontal: SPACING.lg, marginTop: SPACING.lg },
+  linkCard: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, padding: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+  linkIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
+  linkTitle: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },
+  linkSub: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2 },
   bigBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 14, borderRadius: RADIUS.pill, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   bigBtnText: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },
 

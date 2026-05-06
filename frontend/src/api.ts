@@ -108,6 +108,24 @@ export const api = {
     request("/ai/recommendations", { method: "POST", body: body || {} }),
   aiInsights: () => request("/ai/score-insights", { method: "POST", body: {} }),
 
+  // credits
+  creditPackages: () => request("/credits/packages", { auth: false }),
+  myCredits: () => request("/credits/me"),
+  creditPurchase: (body: { package_key: string; method: string; card_label?: string; mobile_label?: string }) =>
+    request("/credits/purchase", { method: "POST", body }),
+  creditDonate: (body: { project_id: string; credits: number }) =>
+    request("/credits/donate", { method: "POST", body }),
+  creditGift: (body: { to_email: string; credits: number; note?: string }) =>
+    request("/credits/gift", { method: "POST", body }),
+  dailyBonus: () => request("/credits/daily-bonus", { method: "POST" }),
+
+  // top of month
+  topOfMonth: () => request("/projects/top-of-month", { auth: false }),
+
+  // language
+  setLanguage: (language: string) =>
+    request("/auth/language", { method: "POST", body: { language } }),
+
   // meta
   meta: () => request("/meta/config", { auth: false }),
 };

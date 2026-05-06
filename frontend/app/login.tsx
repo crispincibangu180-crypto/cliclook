@@ -18,11 +18,13 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import * as WebBrowser from "expo-web-browser";
 import * as Linking from "expo-linking";
 import { useAuth } from "../src/auth";
+import { useI18n } from "../src/i18n";
 import { COLORS, FONT, RADIUS, SPACING } from "../src/theme";
 
 export default function Login() {
   const router = useRouter();
   const { login, loginWithGoogleSession } = useAuth();
+  const { t } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -88,8 +90,8 @@ export default function Login() {
             <ChevronLeft color={COLORS.textPrimary} size={28} />
           </TouchableOpacity>
           <View style={{ marginTop: SPACING.xl }}>
-            <Text style={styles.h1}>Bon retour 👋</Text>
-            <Text style={styles.sub}>Continue à soutenir les talents qui changent l’Afrique.</Text>
+            <Text style={styles.h1}>{t("auth.welcomeBack")}</Text>
+            <Text style={styles.sub}>{t("auth.welcomeBackSub")}</Text>
           </View>
 
           <View style={{ marginTop: SPACING.xl }}>
@@ -99,7 +101,7 @@ export default function Login() {
                 testID="login-email"
                 value={email}
                 onChangeText={setEmail}
-                placeholder="email@exemple.com"
+                placeholder={t("auth.email")}
                 placeholderTextColor={COLORS.textTertiary}
                 style={styles.input}
                 keyboardType="email-address"
@@ -113,7 +115,7 @@ export default function Login() {
                 testID="login-password"
                 value={password}
                 onChangeText={setPassword}
-                placeholder="Mot de passe"
+                placeholder={t("auth.password")}
                 placeholderTextColor={COLORS.textTertiary}
                 style={styles.input}
                 secureTextEntry
@@ -131,30 +133,30 @@ export default function Login() {
               onPress={onSubmit}
               disabled={loading}
             >
-              {loading ? <ActivityIndicator color={COLORS.textInverse} /> : <Text style={styles.ctaText}>Se connecter</Text>}
+              {loading ? <ActivityIndicator color={COLORS.textInverse} /> : <Text style={styles.ctaText}>{t("auth.login")}</Text>}
             </TouchableOpacity>
 
             <View style={styles.dividerRow}>
               <View style={styles.divider} />
-              <Text style={styles.dividerText}>OU</Text>
+              <Text style={styles.dividerText}>{t("auth.or")}</Text>
               <View style={styles.divider} />
             </View>
 
             <TouchableOpacity testID="login-google" style={styles.googleBtn} onPress={onGoogle} disabled={loading}>
-              <Text style={styles.googleText}>Continuer avec Google</Text>
+              <Text style={styles.googleText}>{t("auth.google")}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity testID="login-demo" style={styles.demoBtn} onPress={fillDemo}>
-              <Text style={styles.demoText}>Utiliser le compte démo créateur</Text>
+              <Text style={styles.demoText}>{t("auth.demo")}</Text>
             </TouchableOpacity>
           </View>
 
           <View style={{ flex: 1 }} />
           <View style={styles.footer}>
-            <Text style={styles.footerText}>Pas encore de compte ?</Text>
+            <Text style={styles.footerText}>{t("auth.noAccount")}</Text>
             <Link href="/register" asChild>
               <TouchableOpacity testID="login-go-register">
-                <Text style={styles.footerLink}>S’inscrire</Text>
+                <Text style={styles.footerLink}>{t("auth.signup")}</Text>
               </TouchableOpacity>
             </Link>
           </View>

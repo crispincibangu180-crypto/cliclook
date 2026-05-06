@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useCallback, useEffect } from "react";
 import {
   View,
   Text,
@@ -11,13 +11,15 @@ import {
   ViewToken,
   RefreshControl,
 } from "react-native";
+import Animated, { useSharedValue, useAnimatedStyle, withSpring, withSequence, withTiming } from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { Heart, MessageCircle, Share2, DollarSign, Bookmark, Flame, Lock } from "lucide-react-native";
+import { Heart, MessageCircle, Share2, DollarSign, Bookmark, Flame, Lock, Coins } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "../../src/api";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 import { TierPill, FundingProgress } from "../../src/components/Badges";
+import { useI18n } from "../../src/i18n";
 
 const { width, height } = Dimensions.get("window");
 const FEED_ITEM_HEIGHT = height; // full-screen
@@ -28,6 +30,7 @@ type Project = any;
 
 export default function Feed() {
   const router = useRouter();
+  const { t } = useI18n();
   const [items, setItems] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -175,6 +178,7 @@ function FeedItem({
   onDonate: () => void;
   onOpen: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <TouchableOpacity
       testID={`feed-item-${item.id}`}
@@ -202,6 +206,7 @@ function FeedItem({
           icon={<Heart color={liked ? COLORS.error : COLORS.textPrimary} fill={liked ? COLORS.error : "transparent"} size={26} />}
           label={String(item.likes || 0)}
           onPress={onLike}
+          pulseOnPress
         />
         <ActionBtn
           testID={`comment-${item.id}`}
@@ -218,9 +223,10 @@ function FeedItem({
         <ActionBtn
           testID={`donate-${item.id}`}
           icon={<DollarSign color={COLORS.primary} size={26} strokeWidth={2.6} />}
-          label="Don"
+          label={t("feed.donate")}
           onPress={onDonate}
           highlight
+          pulseOnPress
         />
       </SafeAreaView>
 
@@ -234,11 +240,11 @@ function FeedItem({
           {item.locked ? (
             <View style={styles.lockPill}>
               <Lock color={COLORS.textSecondary} size={11} />
-              <Text style={styles.lockText}>Fonds verrouillés</Text>
+              <Text style={styles.lockText}>{t("feed.locked")}</Text>
             </View>
           ) : (
             <View style={styles.unlockPill}>
-              <Text style={styles.unlockText}>Objectif atteint ✓</Text>
+              <Text style={styles.unlockText}>{t("feed.unlocked")}</Text>
             </View>
           )}
         </View>
@@ -249,8 +255,8 @@ function FeedItem({
 
         <View style={styles.scoreRow}>
           <Flame color={COLORS.primary} size={14} fill={COLORS.primary} />
-          <Text style={styles.score}>{Math.round(item.support_score || 0)} pts</Text>
-          <Text style={styles.scoreSub}>Support Score</Text>
+          <Text style={styles.score}>{Math.round(item.support_score || 0)} {t("common.points")}</Text>
+          <Text style={styles.scoreSub}>{t("feed.support_score")}</Text>
         </View>
 
         <FundingProgress
@@ -271,6 +277,7 @@ function ActionBtn({
   active,
   highlight,
   testID,
+  pulseOnPress,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -278,18 +285,32 @@ function ActionBtn({
   active?: boolean;
   highlight?: boolean;
   testID?: string;
+  pulseOnPress?: boolean;
 }) {
+  const scale = useSharedValue(1);
+  const animStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const handle = () => {
+    if (pulseOnPress) {
+      scale.value = withSequence(
+        withTiming(1.35, { duration: 90 }),
+        withSpring(1, { damping: 8, stiffness: 220 })
+      );
+    } else {
+      scale.value = withSequence(withTiming(0.9, { duration: 80 }), withSpring(1, { damping: 10 }));
+    }
+    onPress();
+  };
   return (
     <TouchableOpacity
       testID={testID}
-      onPress={onPress}
+      onPress={handle}
       style={styles.action}
       activeOpacity={0.7}
       hitSlop={8}
     >
-      <View style={[styles.actionCircle, highlight && styles.actionCircleHighlight, active && styles.actionCircleActive]}>
+      <Animated.View style={[styles.actionCircle, highlight && styles.actionCircleHighlight, active && styles.actionCircleActive, animStyle]}>
         {icon}
-      </View>
+      </Animated.View>
       <Text style={styles.actionLabel}>{label}</Text>
     </TouchableOpacity>
   );

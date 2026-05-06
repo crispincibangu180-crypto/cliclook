@@ -7,6 +7,7 @@ import { useFonts, Outfit_400Regular, Outfit_600SemiBold, Outfit_700Bold, Outfit
 import { Manrope_400Regular, Manrope_500Medium, Manrope_700Bold } from "@expo-google-fonts/manrope";
 import { View, ActivityIndicator } from "react-native";
 import { AuthProvider } from "../src/auth";
+import { I18nProvider } from "../src/i18n";
 import { COLORS } from "../src/theme";
 
 export default function RootLayout() {
@@ -31,27 +32,31 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: COLORS.bg }}>
       <SafeAreaProvider>
-        <AuthProvider>
-          <StatusBar style="light" />
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: COLORS.bg },
-              animation: "fade",
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="login" />
-            <Stack.Screen name="register" />
-            <Stack.Screen name="(tabs)" />
-            <Stack.Screen name="project/[id]" options={{ animation: "slide_from_right" }} />
-            <Stack.Screen
-              name="donate/[id]"
-              options={{ presentation: "modal", animation: "slide_from_bottom" }}
-            />
-            <Stack.Screen name="onboarding" />
-          </Stack>
-        </AuthProvider>
+        <I18nProvider>
+          <AuthProvider>
+            <StatusBar style="light" />
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: COLORS.bg },
+                animation: "fade",
+              }}
+            >
+              <Stack.Screen name="index" />
+              <Stack.Screen name="login" />
+              <Stack.Screen name="register" />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="project/[id]" options={{ animation: "slide_from_right" }} />
+              <Stack.Screen
+                name="donate/[id]"
+                options={{ presentation: "modal", animation: "slide_from_bottom" }}
+              />
+              <Stack.Screen name="onboarding" />
+              <Stack.Screen name="credits" options={{ animation: "slide_from_right" }} />
+              <Stack.Screen name="language" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+            </Stack>
+          </AuthProvider>
+        </I18nProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

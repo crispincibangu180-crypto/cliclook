@@ -14,18 +14,26 @@ import {
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ChevronLeft, CreditCard, Smartphone, ShieldCheck, CheckCircle2 } from "lucide-react-native";
+import { ChevronLeft, CreditCard, Smartphone, ShieldCheck, CheckCircle2, Coins } from "lucide-react-native";
 import { api } from "../../src/api";
+import { useAuth } from "../../src/auth";
+import { useI18n } from "../../src/i18n";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 
 const PRESETS = [2, 5, 10, 25, 50, 100];
+const CREDIT_PRESETS = [200, 500, 1000, 2500, 5000];
+
+type Method = "stripe" | "mobile_money" | "demo" | "credits";
 
 export default function Donate() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { user, refresh } = useAuth();
+  const { t } = useI18n();
   const [project, setProject] = useState<any>(null);
   const [amount, setAmount] = useState<string>("5");
-  const [method, setMethod] = useState<"stripe" | "mobile_money" | "demo">("demo");
+  const [credits, setCredits] = useState<string>("1000");
+  const [method, setMethod] = useState<Method>("credits");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
 
@@ -40,26 +48,38 @@ export default function Donate() {
   }, [id]);
 
   const submit = async () => {
-    const v = parseFloat(amount);
-    if (!project || isNaN(v) || v <= 0) {
-      Alert.alert("Montant invalide", "Choisis un montant supérieur à 0.");
-      return;
-    }
+    if (!project) return;
     setLoading(true);
     try {
-      // Demo: we never send real card or phone digits
-      const body: any = {
-        project_id: project.id,
-        amount: v,
-        method,
-      };
-      if (method === "stripe") body.card_label = "•••• 2512";
-      if (method === "mobile_money") body.mobile_label = "+243 *** *** 935";
-      await api.donate(body);
+      if (method === "credits") {
+        const c = parseInt(credits, 10);
+        if (isNaN(c) || c <= 0) {
+          Alert.alert(t("common.error"), "Crédits invalides");
+          setLoading(false);
+          return;
+        }
+        await api.creditDonate({ project_id: project.id, credits: c });
+        await refresh();
+      } else {
+        const v = parseFloat(amount);
+        if (isNaN(v) || v <= 0) {
+          Alert.alert(t("common.error"), "Montant invalide");
+          setLoading(false);
+          return;
+        }
+        const body: any = {
+          project_id: project.id,
+          amount: v,
+          method,
+        };
+        if (method === "stripe") body.card_label = "•••• 2512";
+        if (method === "mobile_money") body.mobile_label = "+243 *** *** 935";
+        await api.donate(body);
+      }
       setSuccess(true);
       setTimeout(() => router.back(), 1400);
     } catch (e: any) {
-      Alert.alert("Erreur", e?.message || "Impossible d’envoyer le don.");
+      Alert.alert(t("common.error"), e?.message || "fail");
     } finally {
       setLoading(false);
     }
@@ -73,6 +93,10 @@ export default function Donate() {
     );
   }
 
+  const balance = user?.credit_balance ?? 0;
+  const cVal = parseInt(credits || "0", 10) || 0;
+  const insufficient = method === "credits" && cVal > balance;
+
   return (
     <SafeAreaView style={styles.root} edges={["top"]} testID="donate-screen">
       <LinearGradient colors={["rgba(230,168,65,0.15)", "transparent"]} style={StyleSheet.absoluteFill} />
@@ -81,7 +105,7 @@ export default function Donate() {
           <TouchableOpacity onPress={() => router.back()} testID="donate-close" style={styles.iconBtn}>
             <ChevronLeft color={COLORS.textPrimary} size={24} />
           </TouchableOpacity>
-          <Text style={styles.h1}>Soutenir</Text>
+          <Text style={styles.h1}>{t("donate.title")}</Text>
           <View style={{ width: 40 }} />
         </View>
 
@@ -95,77 +119,127 @@ export default function Donate() {
           {success ? (
             <View style={styles.successBox} testID="donate-success">
               <CheckCircle2 color={COLORS.success} size={42} />
-              <Text style={styles.successTitle}>Merci ✨</Text>
-              <Text style={styles.successSub}>Ton soutien aide à débloquer cette idée.</Text>
+              <Text style={styles.successTitle}>{t("donate.thanks")}</Text>
+              <Text style={styles.successSub}>{t("donate.thanksSub")}</Text>
             </View>
           ) : (
             <>
-              <Text style={styles.label}>Montant (USD)</Text>
-              <TextInput
-                testID="donate-amount"
-                value={amount}
-                onChangeText={setAmount}
-                keyboardType="numeric"
-                placeholder="5"
-                placeholderTextColor={COLORS.textTertiary}
-                style={styles.amountInput}
-              />
-              <View style={styles.presets}>
-                {PRESETS.map((v) => (
-                  <TouchableOpacity
-                    key={v}
-                    testID={`donate-preset-${v}`}
-                    onPress={() => setAmount(String(v))}
-                    style={[styles.preset, amount === String(v) && styles.presetActive]}
-                  >
-                    <Text style={[styles.presetText, amount === String(v) && styles.presetTextActive]}>${v}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              <Text style={[styles.label, { marginTop: SPACING.lg }]}>Méthode</Text>
+              <Text style={styles.label}>{t("donate.method")}</Text>
               <View style={{ gap: 10 }}>
+                <MethodOption
+                  testID="donate-method-credits"
+                  active={method === "credits"}
+                  onPress={() => setMethod("credits")}
+                  icon={<Coins color={COLORS.primary} size={18} />}
+                  title={t("donate.creditsLabel")}
+                  subtitle={`${balance.toLocaleString()} ${t("common.credits")} · ${t("donate.creditsSub")}`}
+                />
                 <MethodOption
                   testID="donate-method-stripe"
                   active={method === "stripe"}
                   onPress={() => setMethod("stripe")}
                   icon={<CreditCard color={COLORS.primary} size={18} />}
-                  title="Carte bancaire (Stripe)"
-                  subtitle="Démo — •••• 2512 (aucune donnée réelle)"
+                  title={t("donate.stripe")}
+                  subtitle={t("donate.stripeSub")}
                 />
                 <MethodOption
                   testID="donate-method-mobile"
                   active={method === "mobile_money"}
                   onPress={() => setMethod("mobile_money")}
                   icon={<Smartphone color={COLORS.success} size={18} />}
-                  title="Mobile Money"
-                  subtitle="Démo — Orange / Airtel / M-Pesa"
+                  title={t("donate.mobile")}
+                  subtitle={t("donate.mobileSub")}
                 />
                 <MethodOption
                   testID="donate-method-demo"
                   active={method === "demo"}
                   onPress={() => setMethod("demo")}
                   icon={<ShieldCheck color={COLORS.textSecondary} size={18} />}
-                  title="Don de simulation"
-                  subtitle="Aucune transaction réelle"
+                  title={t("donate.demo")}
+                  subtitle={t("donate.demoSub")}
                 />
               </View>
 
+              {method === "credits" ? (
+                <>
+                  <Text style={[styles.label, { marginTop: SPACING.lg }]}>
+                    {t("common.credits").toUpperCase()}
+                  </Text>
+                  <TextInput
+                    testID="donate-credits-amount"
+                    value={credits}
+                    onChangeText={setCredits}
+                    keyboardType="numeric"
+                    placeholder="1000"
+                    placeholderTextColor={COLORS.textTertiary}
+                    style={styles.amountInput}
+                  />
+                  <View style={styles.presets}>
+                    {CREDIT_PRESETS.map((v) => (
+                      <TouchableOpacity
+                        key={v}
+                        testID={`donate-credit-preset-${v}`}
+                        onPress={() => setCredits(String(v))}
+                        style={[styles.preset, credits === String(v) && styles.presetActive]}
+                        disabled={v > balance}
+                      >
+                        <Text style={[styles.presetText, credits === String(v) && styles.presetTextActive, v > balance && { opacity: 0.4 }]}>{v}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {insufficient ? (
+                    <Text style={styles.insufficient}>{t("credits.insufficient")} ({balance})</Text>
+                  ) : (
+                    <Text style={styles.eq}>≈ ${(cVal / 1000).toFixed(2)} {t("common.usd")}</Text>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.label, { marginTop: SPACING.lg }]}>{t("donate.amount")}</Text>
+                  <TextInput
+                    testID="donate-amount"
+                    value={amount}
+                    onChangeText={setAmount}
+                    keyboardType="numeric"
+                    placeholder="5"
+                    placeholderTextColor={COLORS.textTertiary}
+                    style={styles.amountInput}
+                  />
+                  <View style={styles.presets}>
+                    {PRESETS.map((v) => (
+                      <TouchableOpacity
+                        key={v}
+                        testID={`donate-preset-${v}`}
+                        onPress={() => setAmount(String(v))}
+                        style={[styles.preset, amount === String(v) && styles.presetActive]}
+                      >
+                        <Text style={[styles.presetText, amount === String(v) && styles.presetTextActive]}>${v}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </>
+              )}
+
               <View style={styles.legal}>
                 <ShieldCheck color={COLORS.success} size={14} />
-                <Text style={styles.legalText}>
-                  Les fonds sont conservés par cliclook puis libérés au créateur **uniquement** lorsque l’objectif du
-                  projet est atteint. C’est ta garantie de sécurité.
-                </Text>
+                <Text style={styles.legalText}>{t("donate.lockNotice")}</Text>
               </View>
 
               <TouchableOpacity
                 testID="donate-submit"
-                style={[styles.cta, loading && { opacity: 0.7 }]}
+                style={[styles.cta, (loading || insufficient) && { opacity: 0.5 }]}
                 onPress={submit}
-                disabled={loading}
+                disabled={loading || insufficient}
               >
-                {loading ? <ActivityIndicator color={COLORS.textInverse} /> : <Text style={styles.ctaText}>Donner ${parseFloat(amount || "0").toFixed(2)}</Text>}
+                {loading ? (
+                  <ActivityIndicator color={COLORS.textInverse} />
+                ) : (
+                  <Text style={styles.ctaText}>
+                    {method === "credits"
+                      ? t("donate.creditsCta", { n: cVal })
+                      : t("donate.cta", { amount: parseFloat(amount || "0").toFixed(2) })}
+                  </Text>
+                )}
               </TouchableOpacity>
             </>
           )}
@@ -220,22 +294,15 @@ const styles = StyleSheet.create({
 
   label: { fontFamily: FONT.semibold, color: COLORS.textSecondary, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", marginBottom: 8 },
   amountInput: { fontFamily: FONT.display, color: COLORS.textPrimary, fontSize: 42, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.border, letterSpacing: -1 },
+  eq: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 12, marginTop: 6 },
+  insufficient: { fontFamily: FONT.bold, color: COLORS.error, fontSize: 12, marginTop: 6 },
   presets: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: SPACING.md },
   preset: { paddingHorizontal: SPACING.md, paddingVertical: 8, borderRadius: RADIUS.pill, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   presetActive: { backgroundColor: COLORS.primaryMuted, borderColor: COLORS.primary },
   presetText: { fontFamily: FONT.semibold, color: COLORS.textSecondary, fontSize: 13 },
   presetTextActive: { color: COLORS.primary },
 
-  method: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: SPACING.md,
-    padding: SPACING.md,
-    borderRadius: RADIUS.md,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
+  method: { flexDirection: "row", alignItems: "center", gap: SPACING.md, padding: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   methodActive: { borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
   methodIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.surfaceElevated },
   methodTitle: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },

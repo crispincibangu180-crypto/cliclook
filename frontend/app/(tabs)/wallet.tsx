@@ -20,13 +20,19 @@ import {
   ShieldCheck,
   Eye,
   EyeOff,
+  Coins,
+  ChevronRight,
 } from "lucide-react-native";
+import { useRouter } from "expo-router";
 import { api } from "../../src/api";
 import { useAuth } from "../../src/auth";
+import { useI18n } from "../../src/i18n";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 
 export default function Wallet() {
   const { user } = useAuth();
+  const { t } = useI18n();
+  const router = useRouter();
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,9 +76,22 @@ export default function Wallet() {
         }
       >
         <View style={styles.header}>
-          <Text style={styles.h1}>Portefeuille</Text>
+          <Text style={styles.h1}>{t("wallet.title")}</Text>
           <Text style={styles.sub}>{user?.name}</Text>
         </View>
+
+        {/* Credits quick link */}
+        <TouchableOpacity testID="wallet-credits-link" style={styles.creditsLink} onPress={() => router.push("/credits")} activeOpacity={0.85}>
+          <View style={styles.creditsIcon}>
+            <Coins color={COLORS.primary} size={22} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.creditsLabel}>{t("credits.title")}</Text>
+            <Text style={styles.creditsBalance}>{(user?.credit_balance ?? 0).toLocaleString()} {t("common.credits")}</Text>
+            <Text style={styles.creditsHint}>≈ ${((user?.credit_balance ?? 0) / 1000).toFixed(2)} {t("common.usd")}</Text>
+          </View>
+          <ChevronRight color={COLORS.primary} size={18} />
+        </TouchableOpacity>
 
         {/* Visa-like card — masked, never shows real card number */}
         <View style={styles.cardWrap}>
@@ -213,6 +232,22 @@ const styles = StyleSheet.create({
   sub: { fontFamily: FONT.medium, color: COLORS.textSecondary, fontSize: 13, marginTop: 4 },
 
   cardWrap: { paddingHorizontal: SPACING.lg, marginTop: SPACING.lg },
+  creditsLink: {
+    marginHorizontal: SPACING.lg,
+    marginTop: SPACING.md,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.md,
+    padding: SPACING.md,
+    borderRadius: RADIUS.lg,
+    backgroundColor: COLORS.primaryMuted,
+    borderWidth: 1,
+    borderColor: "rgba(230,168,65,0.4)",
+  },
+  creditsIcon: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(230,168,65,0.18)" },
+  creditsLabel: { fontFamily: FONT.semibold, color: COLORS.primary, fontSize: 11, letterSpacing: 1, textTransform: "uppercase" },
+  creditsBalance: { fontFamily: FONT.display, color: COLORS.textPrimary, fontSize: 22, letterSpacing: -0.5, marginTop: 2 },
+  creditsHint: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11 },
   card: {
     height: 200,
     borderRadius: RADIUS.lg,

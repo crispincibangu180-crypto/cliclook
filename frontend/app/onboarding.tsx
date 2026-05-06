@@ -11,36 +11,30 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { ArrowRight } from "lucide-react-native";
+import { ArrowRight, Globe } from "lucide-react-native";
 import { COLORS, FONT, RADIUS, SPACING } from "../src/theme";
+import { useI18n, LANGUAGES } from "../src/i18n";
 
 const { width, height } = Dimensions.get("window");
 
-const SLIDES = [
-  {
-    title: "Donne vie\nà ton idée.",
-    sub: "Publie tes projets — vidéo, image, document — et laisse la communauté les soutenir.",
-    image:
-      "https://images.unsplash.com/photo-1771412192398-d1b5f6979e89?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwyfHxhZnJpY2FuJTIweW91bmclMjBpbm5vdmF0b3IlMjB0ZWNoJTIwc3R1ZGVudHxlbnwwfHx8fDE3NzgwMTg3NDF8MA&ixlib=rb-4.1.0&q=85",
-  },
-  {
-    title: "Support Score\nqui paie.",
-    sub: "Chaque like, vue ou partage devient des points. Atteins Bronze, Argent, Or et Platine.",
-    image:
-      "https://images.unsplash.com/photo-1742339879400-04cae8a582a6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTZ8MHwxfHNlYXJjaHwzfHxhZnJpY2FuJTIwdGVjaCUyMHN0YXJ0dXAlMjB0ZWFtfGVufDB8fHx8MTc3ODAxODc2Nnww&ixlib=rb-4.1.0&q=85",
-  },
-  {
-    title: "Fonds verrouillés.\nSécurité d’abord.",
-    sub: "Les paiements ne sont libérés qu’une fois ton objectif atteint. Aucune fraude possible.",
-    image:
-      "https://images.unsplash.com/photo-1640027659327-96f1043e4278?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzl8MHwxfHNlYXJjaHwyfHxkYXJrJTIwcHJlbWl1bSUyMHRleHR1cmUlMjBnb2xkJTIwYWNjZW50fGVufDB8fHx8MTc3ODAxODc2Nnww&ixlib=rb-4.1.0&q=85",
-  },
+const SLIDE_IMAGES = [
+  "https://images.unsplash.com/photo-1771412192398-d1b5f6979e89?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMjV8MHwxfHNlYXJjaHwyfHxhZnJpY2FuJTIweW91bmclMjBpbm5vdmF0b3IlMjB0ZWNoJTIwc3R1ZGVudHxlbnwwfHx8fDE3NzgwMTg3NDF8MA&ixlib=rb-4.1.0&q=85",
+  "https://images.unsplash.com/photo-1742339879400-04cae8a582a6?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NTZ8MHwxfHNlYXJjaHwzfHxhZnJpY2FuJTIwdGVjaCUyMHN0YXJ0dXAlMjB0ZWFtfGVufDB8fHx8MTc3ODAxODc2Nnww&ixlib=rb-4.1.0&q=85",
+  "https://images.unsplash.com/photo-1640027659327-96f1043e4278?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzMzl8MHwxfHNlYXJjaHwyfHxkYXJrJTIwcHJlbWl1bSUyMHRleHR1cmUlMjBnb2xkJTIwYWNjZW50fGVufDB8fHx8MTc3ODAxODc2Nnww&ixlib=rb-4.1.0&q=85",
 ];
 
 export default function Onboarding() {
   const router = useRouter();
+  const { t, lang } = useI18n();
+  const langInfo = LANGUAGES.find((l) => l.key === lang);
   const [idx, setIdx] = useState(0);
   const listRef = useRef<FlatList>(null);
+
+  const SLIDES = [
+    { title: t("onboarding.s1.title"), sub: t("onboarding.s1.sub"), image: SLIDE_IMAGES[0] },
+    { title: t("onboarding.s2.title"), sub: t("onboarding.s2.sub"), image: SLIDE_IMAGES[1] },
+    { title: t("onboarding.s3.title"), sub: t("onboarding.s3.sub"), image: SLIDE_IMAGES[2] },
+  ];
 
   const onViewable = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     if (viewableItems[0]) setIdx(viewableItems[0].index || 0);
@@ -88,14 +82,23 @@ export default function Onboarding() {
         </View>
         <View style={styles.actions}>
           <TouchableOpacity
+            testID="onboarding-language"
+            onPress={() => router.push("/language")}
+            style={styles.langBtn}
+          >
+            <Globe color={COLORS.textSecondary} size={14} />
+            <Text style={styles.langText}>{langInfo?.flag} {langInfo?.label}</Text>
+          </TouchableOpacity>
+          <View style={{ flex: 1 }} />
+          <TouchableOpacity
             testID="onboarding-skip"
             onPress={() => router.replace("/login")}
             style={styles.skip}
           >
-            <Text style={styles.skipText}>Passer</Text>
+            <Text style={styles.skipText}>{t("common.skip")}</Text>
           </TouchableOpacity>
           <TouchableOpacity testID="onboarding-next" onPress={next} style={styles.cta} activeOpacity={0.85}>
-            <Text style={styles.ctaText}>{idx === SLIDES.length - 1 ? "Commencer" : "Suivant"}</Text>
+            <Text style={styles.ctaText}>{idx === SLIDES.length - 1 ? t("onboarding.start") : t("common.next")}</Text>
             <ArrowRight color={COLORS.textInverse} size={18} strokeWidth={2.6} />
           </TouchableOpacity>
         </View>
@@ -114,6 +117,8 @@ const styles = StyleSheet.create({
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.25)" },
   dotActive: { backgroundColor: COLORS.primary, width: 24 },
   actions: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  langBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 8, paddingHorizontal: 12, borderRadius: RADIUS.pill, backgroundColor: "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)" },
+  langText: { fontFamily: FONT.semibold, color: COLORS.textSecondary, fontSize: 12 },
   skip: { paddingVertical: SPACING.md, paddingHorizontal: SPACING.md },
   skipText: { fontFamily: FONT.semibold, color: COLORS.textSecondary, fontSize: 14 },
   cta: {

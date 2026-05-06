@@ -17,9 +17,12 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "../../src/api";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 import { TierPill, FundingProgress } from "../../src/components/Badges";
+import { Top3Carousel } from "../../src/components/Top3Carousel";
+import { useI18n } from "../../src/i18n";
 
 export default function Discover() {
   const router = useRouter();
+  const { t } = useI18n();
   const [data, setData] = useState<any>({ trending: [], by_domain: {} });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -76,8 +79,8 @@ export default function Discover() {
         }
       >
         <View style={styles.header}>
-          <Text style={styles.h1}>Découvrir</Text>
-          <Text style={styles.sub}>L’innovation africaine, par catégorie.</Text>
+          <Text style={styles.h1}>{t("discover.title")}</Text>
+          <Text style={styles.sub}>{t("discover.sub")}</Text>
         </View>
 
         <View style={styles.searchWrap}>
@@ -86,7 +89,7 @@ export default function Discover() {
             testID="discover-search"
             value={q}
             onChangeText={setQ}
-            placeholder="Demande à l’IA: « quel projet pour la santé ? »"
+            placeholder={t("discover.search")}
             placeholderTextColor={COLORS.textTertiary}
             style={styles.searchInput}
             onSubmitEditing={askAI}
@@ -100,23 +103,26 @@ export default function Discover() {
         {aiLoading ? (
           <View style={styles.aiCard}>
             <ActivityIndicator color={COLORS.primary} />
-            <Text style={styles.aiLabel}>Claude réfléchit…</Text>
+            <Text style={styles.aiLabel}>{t("discover.thinking")}</Text>
           </View>
         ) : aiAnswer ? (
           <View style={styles.aiCard} testID="discover-ai-answer">
             <View style={{ flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 6 }}>
               <Sparkles color={COLORS.primary} size={14} />
-              <Text style={styles.aiTitle}>Recommandation IA</Text>
+              <Text style={styles.aiTitle}>{t("discover.aiTitle")}</Text>
             </View>
             <Text style={styles.aiText}>{aiAnswer}</Text>
           </View>
         ) : null}
 
+        {/* Top 3 of the month */}
+        <Top3Carousel onOpen={(id) => router.push(`/project/${id}`)} />
+
         {/* Trending */}
         <View style={styles.section}>
           <View style={styles.sectionHeader}>
             <Flame color={COLORS.primary} size={18} fill={COLORS.primary} />
-            <Text style={styles.sectionTitle}>Tendances</Text>
+            <Text style={styles.sectionTitle}>{t("discover.trends")}</Text>
           </View>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 14, paddingHorizontal: SPACING.lg }}>
             {(data.trending || []).map((p: any) => (

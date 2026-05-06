@@ -4,10 +4,12 @@ import { Compass, Home, PlusCircle, User, Wallet } from "lucide-react-native";
 import { Platform, View, StyleSheet } from "react-native";
 import { BlurView } from "expo-blur";
 import { useAuth } from "../../src/auth";
+import { useI18n } from "../../src/i18n";
 import { COLORS, FONT, RADIUS } from "../../src/theme";
 
 export default function TabLayout() {
   const { user, loading } = useAuth();
+  const { t } = useI18n();
   const router = useRouter();
 
   useEffect(() => {
@@ -52,21 +54,21 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Feed",
+          title: t("tabs.feed"),
           tabBarIcon: ({ color, size }) => <Home color={color} size={size - 2} strokeWidth={2.2} />,
         }}
       />
       <Tabs.Screen
         name="discover"
         options={{
-          title: "Découvrir",
+          title: t("tabs.discover"),
           tabBarIcon: ({ color, size }) => <Compass color={color} size={size - 2} strokeWidth={2.2} />,
         }}
       />
       <Tabs.Screen
         name="create"
         options={{
-          title: "Créer",
+          title: t("tabs.create"),
           tabBarIcon: ({ color }) => (
             <View style={styles.createButton}>
               <PlusCircle color={COLORS.textInverse} size={28} strokeWidth={2.4} fill={COLORS.primary} />
@@ -78,14 +80,14 @@ export default function TabLayout() {
       <Tabs.Screen
         name="wallet"
         options={{
-          title: "Portefeuille",
+          title: t("tabs.wallet"),
           tabBarIcon: ({ color, size }) => <Wallet color={color} size={size - 2} strokeWidth={2.2} />,
         }}
       />
       <Tabs.Screen
         name="profile"
         options={{
-          title: "Profil",
+          title: t("tabs.profile"),
           tabBarIcon: ({ color, size }) => <User color={color} size={size - 2} strokeWidth={2.2} />,
         }}
       />

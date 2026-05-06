@@ -53,6 +53,70 @@ TIER_THRESHOLDS = [
 ]
 DOMAINS = ["Science", "Culture", "Sport", "Technologie", "Art", "Education", "Agriculture", "Sante"]
 
+# ---------------------------------------------------------------------------
+# CREDITS SYSTEM (solidarity pricing — adapted to vulnerable users)
+# ---------------------------------------------------------------------------
+# 1 USD == 1000 credits ; 1 credit == 1 Support-Score point when donated.
+# Packages give increasing bonus to reward bigger commitment but the
+# *entry-level* package is intentionally tiny (0.30 USD) so the most
+# vulnerable users can participate.
+CREDIT_PACKAGES = [
+    {
+        "key": "spark",
+        "label_fr": "Étincelle",
+        "credits": 300,
+        "price_usd": 0.30,
+        "bonus_pct": 0,
+        "tag": "solidarity",
+    },
+    {
+        "key": "starter",
+        "label_fr": "Démarrage",
+        "credits": 1100,
+        "price_usd": 1,
+        "bonus_pct": 10,
+        "tag": "popular",
+    },
+    {
+        "key": "boost",
+        "label_fr": "Boost",
+        "credits": 5750,
+        "price_usd": 5,
+        "bonus_pct": 15,
+        "tag": "best_value",
+    },
+    {
+        "key": "champion",
+        "label_fr": "Champion",
+        "credits": 13000,
+        "price_usd": 10,
+        "bonus_pct": 30,
+        "tag": "pro",
+    },
+    {
+        "key": "patron",
+        "label_fr": "Mécène",
+        "credits": 70000,
+        "price_usd": 50,
+        "bonus_pct": 40,
+        "tag": "vip",
+    },
+]
+
+# Earn rules — credits given to USERS for actions (engagement reward)
+CREDIT_EARN = {
+    "like": 1,
+    "comment": 2,
+    "share": 5,
+    "subscribe": 3,
+    "view": 0,  # views earn nothing (anti-farming)
+    "daily_login": 50,
+    "first_project": 200,
+    "tier_unlock": 100,  # creator earns when their project unlocks a tier
+}
+
+CREDIT_USD_RATE = 1000  # 1 USD == 1000 credits
+
 mongo_url = os.environ["MONGO_URL"]
 db_name = os.environ["DB_NAME"]
 client = AsyncIOMotorClient(mongo_url)
@@ -234,8 +298,33 @@ def serialize_user(u: dict) -> dict:
         "bio": u.get("bio"),
         "subscriber_count": u.get("subscriber_count", 0),
         "total_support_score": u.get("total_support_score", 0),
+        "credit_balance": int(u.get("credit_balance", 0)),
+        "language": u.get("language", "fr"),
         "created_at": u.get("created_at", datetime.now(timezone.utc)),
     }
+
+
+async def add_credits(user_id: str, amount: int, reason: str, ref: Optional[str] = None) -> int:
+    """Increment user's credit_balance and log a transaction. Returns new balance."""
+    if amount == 0:
+        return 0
+    res = await db.users.find_one_and_update(
+        {"id": user_id},
+        {"$inc": {"credit_balance": amount}},
+        return_document=True,
+        projection={"_id": 0, "credit_balance": 1},
+    )
+    new_balance = int((res or {}).get("credit_balance", 0))
+    await db.credit_transactions.insert_one({
+        "id": f"ct_{uuid.uuid4().hex[:12]}",
+        "user_id": user_id,
+        "delta": amount,
+        "reason": reason,
+        "ref": ref,
+        "balance_after": new_balance,
+        "created_at": datetime.now(timezone.utc),
+    })
+    return new_balance
 
 
 async def project_to_public(p: dict) -> dict:
@@ -354,9 +443,21 @@ async def register(payload: RegisterIn):
         "bio": None,
         "subscriber_count": 0,
         "total_support_score": 0,
+        "credit_balance": 200,  # welcome credits
+        "language": "fr",
         "created_at": datetime.now(timezone.utc),
     }
     await db.users.insert_one(user_doc)
+    # log welcome bonus transaction (don't double-add since balance already includes 200)
+    await db.credit_transactions.insert_one({
+        "id": f"ct_{uuid.uuid4().hex[:12]}",
+        "user_id": user_id,
+        "delta": 200,
+        "reason": "welcome_bonus",
+        "ref": None,
+        "balance_after": 200,
+        "created_at": datetime.now(timezone.utc),
+    })
     token = create_access_token(user_id, email, role)
     return {"access_token": token, "user": serialize_user(user_doc)}
 
@@ -554,6 +655,39 @@ async def discover(limit: int = 30):
     return out
 
 
+@api.get("/projects/top-of-month")
+async def top_of_month():
+    """Returns top 3 projects ranked by recent (last 30 days) interaction points.
+    Falls back to overall support_score when no recent activity."""
+    since = datetime.now(timezone.utc) - timedelta(days=30)
+    pipeline = [
+        {"$match": {"created_at": {"$gte": since}}},
+        {"$group": {"_id": "$project_id", "recent_score": {"$sum": "$points"}}},
+        {"$sort": {"recent_score": -1}},
+        {"$limit": 3},
+    ]
+    rows = await db.interactions.aggregate(pipeline).to_list(3)
+    ids = [r["_id"] for r in rows]
+    if not ids:
+        cur = (
+            db.projects.find({"moderation_status": {"$ne": "rejected"}}, {"_id": 0})
+            .sort("support_score", -1)
+            .limit(3)
+        )
+        items = await cur.to_list(3)
+        return {"period_days": 30, "items": [await project_to_public(p) for p in items]}
+
+    items = []
+    for pid in ids:
+        p = await db.projects.find_one({"id": pid}, {"_id": 0})
+        if p and p.get("moderation_status") != "rejected":
+            d = await project_to_public(p)
+            recent_row = next((r for r in rows if r["_id"] == pid), {})
+            d["recent_score"] = float(recent_row.get("recent_score", 0))
+            items.append(d)
+    return {"period_days": 30, "items": items}
+
+
 @api.get("/projects/{project_id}")
 async def get_project(project_id: str):
     p = await db.projects.find_one({"id": project_id}, {"_id": 0})
@@ -641,16 +775,37 @@ async def interact(payload: InteractionIn, user: dict = Depends(get_current_user
     # check tier
     new_score = float(project.get("support_score", 0)) + points
     new_tier = compute_tier(new_score)
+    tier_changed = False
     if new_tier and new_tier != project.get("tier_unlocked"):
         await db.projects.update_one(
             {"id": payload.project_id}, {"$set": {"tier_unlocked": new_tier}}
         )
+        tier_changed = True
 
     # creator total
     await db.users.update_one(
         {"id": project["creator_id"]}, {"$inc": {"total_support_score": points}}
     )
-    return {"ok": True, "points_added": points, "new_tier": new_tier}
+
+    # CREDITS: reward the engaging user, and reward creator when tier unlocks.
+    earned = CREDIT_EARN.get(payload.type, 0)
+    new_balance = user.get("credit_balance", 0)
+    if earned > 0:
+        new_balance = await add_credits(
+            user["id"], earned, f"engagement_{payload.type}", payload.project_id
+        )
+    if tier_changed:
+        await add_credits(
+            project["creator_id"], CREDIT_EARN["tier_unlock"], "tier_unlock", payload.project_id
+        )
+
+    return {
+        "ok": True,
+        "points_added": points,
+        "new_tier": new_tier,
+        "credits_earned": earned,
+        "credit_balance": new_balance,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -844,12 +999,213 @@ async def ai_score_insights(user: dict = Depends(get_current_user)):
 
 
 # ---------------------------------------------------------------------------
+# CREDITS — solidarity buy + earn + gift + donate
+# ---------------------------------------------------------------------------
+
+class CreditPurchaseIn(BaseModel):
+    package_key: str
+    method: Literal["stripe", "mobile_money", "demo"]
+    card_label: Optional[str] = None
+    mobile_label: Optional[str] = None
+
+
+class CreditDonateIn(BaseModel):
+    project_id: str
+    credits: int = Field(gt=0)
+
+
+class CreditGiftIn(BaseModel):
+    to_email: EmailStr
+    credits: int = Field(gt=0)
+    note: Optional[str] = None
+
+
+class LanguageIn(BaseModel):
+    language: Literal["fr", "en", "sw", "ln", "pt", "ar"]
+
+
+@api.get("/credits/packages")
+async def credit_packages():
+    return {"packages": CREDIT_PACKAGES, "rate_per_usd": CREDIT_USD_RATE, "earn_rules": CREDIT_EARN}
+
+
+@api.get("/credits/me")
+async def my_credits(user: dict = Depends(get_current_user)):
+    cur = (
+        db.credit_transactions.find({"user_id": user["id"]}, {"_id": 0})
+        .sort("created_at", -1)
+        .limit(50)
+    )
+    txns = await cur.to_list(50)
+    return {
+        "balance": int(user.get("credit_balance", 0)),
+        "transactions": txns,
+        "earn_rules": CREDIT_EARN,
+    }
+
+
+@api.post("/credits/purchase")
+async def credit_purchase(payload: CreditPurchaseIn, user: dict = Depends(get_current_user)):
+    pkg = next((p for p in CREDIT_PACKAGES if p["key"] == payload.package_key), None)
+    if not pkg:
+        raise HTTPException(404, "Package introuvable")
+
+    masked_card = _mask_card(payload.card_label)
+    masked_phone = _mask_phone(payload.mobile_label)
+
+    # log purchase as a "donation-like" transaction for audit trail (no real card stored)
+    purchase_id = f"cp_{uuid.uuid4().hex[:12]}"
+    await db.credit_purchases.insert_one({
+        "id": purchase_id,
+        "user_id": user["id"],
+        "package_key": pkg["key"],
+        "credits": pkg["credits"],
+        "price_usd": pkg["price_usd"],
+        "method": payload.method,
+        "card_label": masked_card,
+        "mobile_label": masked_phone,
+        "status": "completed",  # demo
+        "created_at": datetime.now(timezone.utc),
+    })
+    new_balance = await add_credits(user["id"], pkg["credits"], f"purchase_{pkg['key']}", purchase_id)
+    return {
+        "ok": True,
+        "purchase_id": purchase_id,
+        "credits_added": pkg["credits"],
+        "credit_balance": new_balance,
+        "package": pkg,
+        "card_label": masked_card,
+        "mobile_label": masked_phone,
+    }
+
+
+@api.post("/credits/donate")
+async def credit_donate(payload: CreditDonateIn, user: dict = Depends(get_current_user)):
+    """Donate credits to a project. 1 credit = 1 SS pt; 1000 credits = 1 USD raised."""
+    project = await db.projects.find_one({"id": payload.project_id}, {"_id": 0})
+    if not project:
+        raise HTTPException(404, "Projet introuvable")
+
+    balance = int(user.get("credit_balance", 0))
+    if balance < payload.credits:
+        raise HTTPException(400, f"Solde insuffisant ({balance} crédits disponibles)")
+
+    usd_value = payload.credits / CREDIT_USD_RATE
+    points = float(payload.credits)  # 1 credit = 1 point
+
+    # debit user credits
+    new_balance = await add_credits(
+        user["id"], -payload.credits, "donate_to_project", payload.project_id
+    )
+
+    # log a donation row (method = credits)
+    donation = {
+        "id": f"d_{uuid.uuid4().hex[:12]}",
+        "project_id": payload.project_id,
+        "user_id": user["id"],
+        "amount": usd_value,
+        "method": "credits",
+        "credits_used": payload.credits,
+        "card_label": None,
+        "mobile_label": None,
+        "status": "completed",
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.donations.insert_one(donation)
+    donation.pop("_id", None)
+
+    # boost project
+    await db.projects.update_one(
+        {"id": payload.project_id},
+        {"$inc": {"raised_amount": usd_value, "support_score": points}},
+    )
+
+    # tier
+    new_total = float(project.get("support_score", 0)) + points
+    new_tier = compute_tier(new_total)
+    if new_tier and new_tier != project.get("tier_unlocked"):
+        await db.projects.update_one(
+            {"id": payload.project_id}, {"$set": {"tier_unlocked": new_tier}}
+        )
+        await add_credits(
+            project["creator_id"], CREDIT_EARN["tier_unlock"], "tier_unlock", payload.project_id
+        )
+
+    return {
+        "ok": True,
+        "credit_balance": new_balance,
+        "donation": donation,
+        "usd_equivalent": usd_value,
+        "new_tier": new_tier,
+    }
+
+
+@api.post("/credits/gift")
+async def credit_gift(payload: CreditGiftIn, user: dict = Depends(get_current_user)):
+    """Solidarity feature: send credits to another user (vulnerable / referred)."""
+    if payload.credits <= 0:
+        raise HTTPException(400, "Montant invalide")
+    if int(user.get("credit_balance", 0)) < payload.credits:
+        raise HTTPException(400, "Solde insuffisant")
+    target = await db.users.find_one({"email": payload.to_email.lower().strip()}, {"_id": 0})
+    if not target:
+        raise HTTPException(404, "Destinataire introuvable")
+    if target["id"] == user["id"]:
+        raise HTTPException(400, "Tu ne peux pas te donner à toi-même")
+
+    gift_id = f"gift_{uuid.uuid4().hex[:12]}"
+    await db.credit_gifts.insert_one({
+        "id": gift_id,
+        "from_user_id": user["id"],
+        "to_user_id": target["id"],
+        "credits": payload.credits,
+        "note": (payload.note or "")[:200],
+        "created_at": datetime.now(timezone.utc),
+    })
+    new_self = await add_credits(user["id"], -payload.credits, "gift_sent", gift_id)
+    new_target = await add_credits(target["id"], payload.credits, "gift_received", gift_id)
+    return {
+        "ok": True,
+        "gift_id": gift_id,
+        "credit_balance": new_self,
+        "to": {"name": target.get("name"), "balance_after": new_target},
+    }
+
+
+@api.post("/credits/daily-bonus")
+async def credit_daily_bonus(user: dict = Depends(get_current_user)):
+    """One bonus per UTC day, encourages daily return."""
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    existing = await db.credit_daily.find_one({"user_id": user["id"], "day": today}, {"_id": 0})
+    if existing:
+        return {"ok": False, "already_claimed": True, "credit_balance": int(user.get("credit_balance", 0))}
+    await db.credit_daily.insert_one({
+        "user_id": user["id"],
+        "day": today,
+        "amount": CREDIT_EARN["daily_login"],
+        "created_at": datetime.now(timezone.utc),
+    })
+    new_balance = await add_credits(user["id"], CREDIT_EARN["daily_login"], "daily_login", today)
+    return {"ok": True, "credits_added": CREDIT_EARN["daily_login"], "credit_balance": new_balance}
+
+
+# ---------------------------------------------------------------------------
+# USER LANGUAGE
+# ---------------------------------------------------------------------------
+
+@api.post("/auth/language")
+async def set_language(payload: LanguageIn, user: dict = Depends(get_current_user)):
+    await db.users.update_one({"id": user["id"]}, {"$set": {"language": payload.language}})
+    return {"ok": True, "language": payload.language}
+
+
+# ---------------------------------------------------------------------------
 # META
 # ---------------------------------------------------------------------------
 
 @api.get("/")
 async def root():
-    return {"app": "cliclook", "status": "ok", "version": "1.0.0"}
+    return {"app": "cliclook", "status": "ok", "version": "1.1.0"}
 
 
 @api.get("/meta/config")
@@ -858,7 +1214,11 @@ async def meta_config():
         "domains": DOMAINS,
         "tiers": TIER_THRESHOLDS,
         "support_points": SUPPORT_SCORE_POINTS,
-        "supported_methods": ["stripe", "mobile_money", "demo"],
+        "supported_methods": ["stripe", "mobile_money", "demo", "credits"],
+        "credit_packages": CREDIT_PACKAGES,
+        "credit_earn_rules": CREDIT_EARN,
+        "credit_usd_rate": CREDIT_USD_RATE,
+        "supported_languages": ["fr", "en", "sw", "ln", "pt", "ar"],
     }
 
 
@@ -931,10 +1291,16 @@ async def seed_accounts():
         (os.environ["INVESTOR_EMAIL"], os.environ["INVESTOR_PASSWORD"], "Aïssa Mwilambwe", "investor"),
     ]
     creator_id = None
+    seeds_with_credits = {
+        "admin": 0,
+        "creator": 5000,
+        "investor": 8000,
+    }
     for email, pw, name, role in accounts:
         existing = await db.users.find_one({"email": email})
         if not existing:
             uid = f"u_{uuid.uuid4().hex[:12]}"
+            initial_credits = seeds_with_credits.get(role, 0)
             await db.users.insert_one({
                 "id": uid,
                 "email": email,
@@ -945,14 +1311,46 @@ async def seed_accounts():
                 "bio": f"Compte {role} de démonstration.",
                 "subscriber_count": 0,
                 "total_support_score": 0,
+                "credit_balance": initial_credits,
+                "language": "fr",
                 "created_at": datetime.now(timezone.utc),
             })
+            if initial_credits > 0:
+                await db.credit_transactions.insert_one({
+                    "id": f"ct_{uuid.uuid4().hex[:12]}",
+                    "user_id": uid,
+                    "delta": initial_credits,
+                    "reason": "seed_bonus",
+                    "ref": None,
+                    "balance_after": initial_credits,
+                    "created_at": datetime.now(timezone.utc),
+                })
             if role == "creator":
                 creator_id = uid
         else:
             # ensure password is in sync (idempotent)
             if not verify_password(pw, existing.get("password_hash", "")):
                 await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(pw)}})
+            # back-fill credit_balance / language for older seeds
+            updates = {}
+            if "credit_balance" not in existing:
+                bal = seeds_with_credits.get(role, 0)
+                updates["credit_balance"] = bal
+                if bal > 0:
+                    # emit ledger row for auditability
+                    await db.credit_transactions.insert_one({
+                        "id": f"ct_{uuid.uuid4().hex[:12]}",
+                        "user_id": existing["id"],
+                        "delta": bal,
+                        "reason": "seed_bonus_backfill",
+                        "ref": None,
+                        "balance_after": bal,
+                        "created_at": datetime.now(timezone.utc),
+                    })
+            if "language" not in existing:
+                updates["language"] = "fr"
+            if updates:
+                await db.users.update_one({"email": email}, {"$set": updates})
             if role == "creator":
                 creator_id = existing["id"]
     return creator_id
@@ -1005,6 +1403,13 @@ async def startup():
     await db.donations.create_index("project_id")
     await db.login_attempts.create_index("identifier")
     await db.comments.create_index("project_id")
+    await db.credit_transactions.create_index("user_id")
+    await db.credit_transactions.create_index("created_at")
+    await db.credit_purchases.create_index("user_id")
+    await db.credit_gifts.create_index("from_user_id")
+    await db.credit_gifts.create_index("to_user_id")
+    await db.credit_daily.create_index([("user_id", 1), ("day", 1)], unique=True)
+    await db.interactions.create_index("created_at")
 
     creator_id = await seed_accounts()
     await seed_projects(creator_id)
