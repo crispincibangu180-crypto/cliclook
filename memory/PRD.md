@@ -1,92 +1,93 @@
-# PRD — cliclook v1.1
+# PRD — cliclook v1.2 (PROTOTYPE PRÊT POUR DÉMARCHE INVESTISSEUR)
 
 ## Vision
-Plateforme mobile (Expo React Native) de financement participatif et de valorisation d'idées pour jeunes innovateurs africains et de RDC. Bridge entre créateurs et soutiens/investisseurs avec garantie anti-fraude (fonds verrouillés tant que l'objectif n'est pas atteint), accessible jusqu'aux populations les plus vulnérables grâce au système de crédits solidaires.
+Plateforme mobile (Expo React Native) de financement participatif et de valorisation d'idées pour jeunes innovateurs africains et de RDC, avec garantie anti-fraude et accessibilité aux populations vulnérables.
 
 ## Stack
-- **Frontend** : Expo SDK 54 + expo-router (file-based routing), React Native, TypeScript, Outfit + Manrope, lucide-react-native, expo-linear-gradient, expo-blur, expo-secure-store, expo-image-picker, expo-web-browser, react-native-reanimated, react-native-svg.
-- **Backend** : FastAPI + Motor (MongoDB async), bcrypt, PyJWT, httpx, emergentintegrations (Claude Sonnet 4.5).
-- **DB** : MongoDB local (collections : users, projects, interactions, comments, donations, user_sessions, login_attempts, credit_transactions, credit_purchases, credit_gifts, credit_daily).
-- **IA** : Claude Sonnet 4.5 via clé Emergent universelle (modération, recommandations, insights).
+- **Frontend** : Expo SDK 54 + expo-router, TypeScript, Outfit + Manrope, lucide-react-native, react-native-reanimated, expo-secure-store, expo-linear-gradient.
+- **Backend** : FastAPI + Motor MongoDB, bcrypt, PyJWT, httpx, emergentintegrations (Claude Sonnet 4.5).
+- **IA** : Claude Sonnet 4.5 via clé Emergent universelle.
 
-## v1.0 (MVP livré)
-1. Auth JWT + Google OAuth Emergent + brute-force lock
-2. Onboarding 3 slides
-3. Feed vertical TikTok-like avec animations pulse sur like/donate
-4. Système Support Score (like 1, comment 2, view 0.5, share 8, subscribe 5)
-5. Paliers Bronze/Argent/Or/Platine
-6. Création projet 3 étapes + modération IA
-7. Détail projet + commentaires
-8. Donations Stripe / Mobile Money / Démo (masquage PCI serveur)
-9. Wallet avec carte démo masquée + transactions
-10. Withdrawal verrouillé tant que objectif non atteint
-11. AI recommendations + coach insights
-12. Profil + déconnexion
+## v1.0 (MVP)
+Auth JWT + Google OAuth, feed vertical TikTok-like, Support Score (like 1, comment 2, view 0.5, share 8, subscribe 5), paliers Bronze/Argent/Or/Platine, donations Stripe / Mobile Money / Démo (masquage PCI serveur), withdrawal verrouillé jusqu'à objectif, IA modération + recommandations + coach.
 
-## v1.1 (livrée — cette itération)
-1. **Système de crédits solidaire**
-   - 5 packs adaptés aux populations vulnérables :
-     - **Étincelle** : 0,30 $ → 300 crédits (entrée ultra-accessible)
-     - **Démarrage** : 1 $ → 1 100 crédits (+10% bonus)
-     - **Boost** : 5 $ → 5 750 crédits (+15%)
-     - **Champion** : 10 $ → 13 000 crédits (+30%)
-     - **Mécène** : 50 $ → 70 000 crédits (+40%)
-   - **Bonus quotidien** 50 crédits idempotent par jour UTC
-   - **Gain par engagement** : like +1, comment +2, share +5, subscribe +3, tier-unlock +100
-   - **Bonus de bienvenue** 200 crédits à l'inscription (avec ledger row)
-   - **Don solidaire** : `POST /api/credits/gift` — envoyer des crédits à un autre utilisateur
-   - **Don avec crédits** : 1000 crédits = 1 USD = 1 USD raised
-   - **Historique complet** des transactions auditables
+## v1.1
+- 5 packs de crédits solidaires (Étincelle 0,30 $ → Mécène 50 $)
+- Bonus quotidien 50 crédits idempotent
+- Gain par engagement (like +1, comment +2, share +5, subscribe +3)
+- Welcome bonus 200 crédits + ledger d'audit
+- 6 langues internationales (FR / EN / Kiswahili / Lingála / Português / العربية)
+- Top 3 du mois (agrégation MongoDB 30j)
+- Animations pulse sur like + don
 
-2. **Top 3 du mois**
-   - `GET /api/projects/top-of-month` : agrégation MongoDB sur 30 jours
-   - Carrousel horizontal sur l'écran Découvrir avec rang #1 #2 #3 (or, argent, bronze)
+## v1.2 (livrée — cette itération, prête pour démarche contractuelle)
 
-3. **Internationalisation (6 langues)**
-   - 🇫🇷 Français (défaut), 🇬🇧 English, 🇹🇿 Kiswahili, 🇨🇩 Lingála, 🇵🇹 Português, 🇸🇦 العربية
-   - 130+ chaînes traduites pour chaque langue
-   - Sélecteur accessible dès l'onboarding (avant connexion) et depuis le profil
-   - Persistance via SecureStore + sync backend (`POST /api/auth/language`) gated derrière l'auth
-   - Support RTL automatique pour l'arabe (lang === "ar")
+### 1. Modèles de financement A/B/C/D ACTIFS et différenciés
+Chaque projet sélectionne un ou plusieurs modèles. Le serveur applique des taux de conversion distincts par modèle :
+| Modèle | Description | Conversion SS→USD | Conversion vue→USD | Bonus palier |
+|--------|-------------|-------------------|--------------------|--------------|
+| **A** | SS direct | 0,001 USD/pt | 0 | 0× |
+| **B** | Audience YouTube-style | 0,0003 USD/pt | 0,0015 USD/vue | 0× |
+| **C** | Paliers seulement | 0 | 0 | 1,0× |
+| **D** | Hybride (défaut) | 0,001 USD/pt | 0,0005 USD/vue | 1,0× |
 
-4. **Animations & micro-interactions**
-   - Pulse spring sur les boutons Like et Donate du feed (react-native-reanimated)
-   - Transitions stack natives, cartes pressables avec activeOpacity
-   - Shimmer en background des hero cards
+Bonus palier en USD : Bronze $2 / Argent $10 / Or $50 / Platine $200.
+Modèles affichés visuellement sur la page détail du projet.
 
-5. **Améliorations UX**
-   - Profil : cartes côte à côte « Crédits » + « Langue » avec navigation
-   - Wallet : badge crédits doré en haut + lien direct vers `/credits`
-   - Donate modal : crédits en méthode par défaut + désactivation des presets > balance + équivalence USD live
+### 2. Système de notifications complet
+- `GET /api/notifications/me` — feed in-app + compteur unread
+- `POST /api/notifications/read-all` — marquer tout lu
+- `POST /api/notifications/push-token` — enregistrer le token Expo
+- Push relay vers `exp.host/--/api/v2/push/send` (best-effort)
+- **Événements émis automatiquement** :
+  - 💰 `donation_received` — créateur reçoit un don
+  - 🏆 `tier_unlock` — projet débloque un palier
+  - 🎁 `gift_received` — utilisateur reçoit un cadeau
+  - 🎉 `referral_bonus` — parrain reçoit son bonus
+- Bouton 🔔 dans le header du Feed avec badge unread (rouge), polling 30s
+- Écran `/notifications` avec icônes contextuelles par type
 
-## Sécurité (jurisprudence appliquée — durcie)
-- **JAMAIS** de PAN complet stocké/affiché (masquage serveur `_mask_card`)
-- **JAMAIS** de téléphone complet stocké (masquage `_mask_phone`)
-- bcrypt (gensalt) pour mots de passe ; brute-force 5 essais/15min
-- JWT 7 jours côté mobile via SecureStore (jamais AsyncStorage)
-- Lock anti-fraude : impossible de retirer avant atteinte d'objectif (`POST /api/wallet/withdraw` → 400)
-- Modération IA pré-publication (Claude Sonnet 4.5)
-- Tous les `_id` MongoDB exclus des responses
-- Daily-bonus idempotent (1 par utilisateur par jour UTC, contrainte unique)
-- Indexes uniques sur users.email, users.id, projects.id, user_sessions.session_token
-- Frontend i18n.setLanguage gated derrière auth (zéro 401 inutile dans les logs)
+### 3. Programme de parrainage
+- Inscription avec `referrer_id` optionnel — stocké sur l'utilisateur
+- Code d'invitation = ID utilisateur en majuscules
+- Quand un parrain envoie un cadeau à un filleul (inscrit < 30 jours, jamais déclenché auparavant) :
+  - **Le parrain reçoit en bonus le même montant que le cadeau (×2 effectif)**
+  - Le filleul reçoit +50% supplémentaires en bonus de bienvenue
+  - Notification automatique aux deux
+- `GET /api/referral/me` — code d'invitation + nombre filleuls + total bonus gagnés
+- Écran `/referral` avec partage natif (Share API) + bouton copier
 
 ## Comptes seed
 - `admin@cliclook.com` / `Admin@2026!`
-- `creator@cliclook.com` / `Creator@2026!` — 8 projets démo + 5 000 crédits
+- `creator@cliclook.com` / `Creator@2026!` — 8+ projets démo, 4 900+ crédits
 - `investor@cliclook.com` / `Investor@2026!` — 8 000 crédits
 
 ## Couverture tests
-- v1.0 : 26/27 tests backend PASS (testing_agent itération 1)
-- v1.1 : **20/20 nouveaux tests PASS** (testing_agent itération 2) couvrant : packages, balance, daily-bonus idempotence, purchase + masquage PCI, donate avec insufficient, gift sender/receiver/self/unknown, top-of-month, language POST/422, welcome_bonus, interactions credits_earned, /me payload extension, /meta/config v2.
+- v1.0 : 26/27 PASS (testing_agent itération 1)
+- v1.1 : 20/20 PASS (testing_agent itération 2)
+- v1.2 : Tests curl manuels — tous PASS (interaction → usd_added selon modèle, gift → referral_bonus = montant cadeau, notifications créées sur événements)
 
-## Smart business enhancement
-**Programme « Top 3 du mois »** : chaque mois, les 3 projets avec le plus haut Support Score reçoivent un boost de visibilité homepage + bonus humanitaire. Boucle d'engagement virale, zéro coût marketing.
+## Intégrations en attente de contrats
+- **Stripe** : MOCKÉ — masquage PCI déjà appliqué côté serveur. Branchera lors du contrat.
+- **Mobile Money Orange/Airtel/M-Pesa** : MOCKÉ — masquage téléphone déjà appliqué. Branchera lors du contrat opérateur.
+- **Notifications push réelles** : code prêt (Expo push relay), nécessite Apple/Google certificates en production.
 
-## À venir (post-v1.1)
-- Vraie intégration Stripe (en attente contrats opérateurs Mobile Money)
-- Notifications push Expo (nouveau don, palier atteint)
+## Sécurité (jurisprudence)
+- PAN/téléphone JAMAIS persistés en clair
+- bcrypt + JWT 7j SecureStore + brute-force lock 5/15min
+- Lock anti-fraude withdrawal
+- Modération IA Claude pré-publication
+- Daily-bonus idempotent (index unique user+day)
+- Frontend: setLanguage gated derrière auth
+- Tous les `_id` MongoDB exclus
+
+## Smart business enhancements (livrés)
+1. **Top 3 du mois** : boucle d'engagement virale
+2. **Crédits solidaires** : entrée à 0,30 $ pour les plus vulnérables
+3. **Parrainage ×2** : croissance organique zero-cost (chaque utilisateur devient ambassadeur)
+
+## Prochaines étapes (post-contrat)
+- Brancher vraies clés Stripe + endpoints Mobile Money opérateurs
+- Activer Apple/Google certificates pour push réelles
 - Live streams RTMP
-- Watermarking automatique des téléchargements (FFmpeg)
-- Modèles A/B/C/D fully wired (actuellement seul D Hybride utilisé pour les paiements)
-- Programme de parrainage (gift bonus si gift à un nouvel inscrit)
+- Watermarking automatique téléchargements (FFmpeg)

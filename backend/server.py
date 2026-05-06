@@ -117,6 +117,25 @@ CREDIT_EARN = {
 
 CREDIT_USD_RATE = 1000  # 1 USD == 1000 credits
 
+# Funding models — rates for converting engagement into raised funds.
+# Each project's `funding_models[]` selects which of these apply.
+# The project stays "locked" until total raised >= objective.
+FUNDING_MODEL_RATES = {
+    # Model A — direct SS conversion: every 100 points = 0.10 USD
+    "A": {"per_point_usd": 0.001, "per_view_usd": 0, "tier_bonus_mult": 0},
+    # Model B — audience-driven (YouTube-style): views count heavy, shares/comments medium
+    "B": {"per_point_usd": 0.0003, "per_view_usd": 0.0015, "tier_bonus_mult": 0},
+    # Model C — tiered rewards ONLY: no direct SS -> USD; only tier unlocks add bonuses
+    "C": {"per_point_usd": 0, "per_view_usd": 0, "tier_bonus_mult": 1.0},
+    # Model D — hybrid (default): combines A's rate + C's tier bonuses
+    "D": {"per_point_usd": 0.001, "per_view_usd": 0.0005, "tier_bonus_mult": 1.0},
+}
+
+# USD awarded when a project crosses a tier (multiplied by tier_bonus_mult of each active model)
+TIER_USD_BONUS = {"bronze": 2, "silver": 10, "gold": 50, "platinum": 200}
+
+REFERRAL_BONUS_WINDOW_DAYS = 30  # recipient must be registered within this window
+
 mongo_url = os.environ["MONGO_URL"]
 db_name = os.environ["DB_NAME"]
 client = AsyncIOMotorClient(mongo_url)
@@ -192,6 +211,7 @@ class RegisterIn(BaseModel):
     password: str = Field(min_length=6)
     name: str = Field(min_length=2)
     role: Optional[str] = "creator"
+    referrer_id: Optional[str] = None
 
 
 class LoginIn(BaseModel):
@@ -201,6 +221,10 @@ class LoginIn(BaseModel):
 
 class GoogleSessionIn(BaseModel):
     session_id: str
+
+
+class PushTokenIn(BaseModel):
+    token: str
 
 
 class ProjectIn(BaseModel):
@@ -327,6 +351,64 @@ async def add_credits(user_id: str, amount: int, reason: str, ref: Optional[str]
     return new_balance
 
 
+async def push_notification(
+    user_id: str,
+    kind: str,
+    title: str,
+    body: str,
+    data: Optional[dict] = None,
+) -> None:
+    """Create an in-app notification and (if push_token is registered) emit an
+    Expo push request best-effort. Missing tokens / offline is fine — the
+    in-app feed is the source of truth for the prototype demo."""
+    await db.notifications.insert_one({
+        "id": f"n_{uuid.uuid4().hex[:12]}",
+        "user_id": user_id,
+        "kind": kind,
+        "title": title,
+        "body": body,
+        "data": data or {},
+        "read": False,
+        "created_at": datetime.now(timezone.utc),
+    })
+    user = await db.users.find_one({"id": user_id}, {"_id": 0, "push_token": 1})
+    token = (user or {}).get("push_token")
+    if not token or not token.startswith("ExponentPushToken"):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=5) as cx:
+            await cx.post(
+                "https://exp.host/--/api/v2/push/send",
+                json={"to": token, "title": title, "body": body, "data": data or {}},
+            )
+    except Exception as e:
+        log.debug(f"push best-effort failed: {e}")
+
+
+def apply_funding_models(project: dict, points: float, views_delta: int) -> float:
+    """Given an interaction, return the extra raised_amount (USD) to add.
+    Iterates over the project's active funding_models and sums contributions.
+    """
+    models = project.get("funding_models", ["D"]) or ["D"]
+    usd_delta = 0.0
+    for m in models:
+        rates = FUNDING_MODEL_RATES.get(m)
+        if not rates:
+            continue
+        usd_delta += float(points) * float(rates["per_point_usd"])
+        usd_delta += float(views_delta) * float(rates["per_view_usd"])
+    return usd_delta
+
+
+def tier_bonus_usd(project: dict, tier_key: str) -> float:
+    """USD bonus credited when a project crosses a tier, summed over active models."""
+    models = project.get("funding_models", ["D"]) or ["D"]
+    mult = 0.0
+    for m in models:
+        mult += float((FUNDING_MODEL_RATES.get(m) or {}).get("tier_bonus_mult", 0))
+    return float(TIER_USD_BONUS.get(tier_key, 0)) * mult
+
+
 async def project_to_public(p: dict) -> dict:
     creator = await db.users.find_one({"id": p["creator_id"]}, {"_id": 0, "name": 1, "picture": 1})
     creator = creator or {"name": "Anonyme", "picture": None}
@@ -433,6 +515,14 @@ async def register(payload: RegisterIn):
         raise HTTPException(400, "Cet email est déjà utilisé")
     user_id = f"u_{uuid.uuid4().hex[:12]}"
     role = payload.role if payload.role in ("creator", "investor", "user", "admin") else "creator"
+
+    # Optional referral: validate referrer exists
+    referred_by = None
+    if payload.referrer_id:
+        ref = await db.users.find_one({"id": payload.referrer_id}, {"_id": 0, "id": 1})
+        if ref:
+            referred_by = ref["id"]
+
     user_doc = {
         "id": user_id,
         "email": email,
@@ -445,6 +535,8 @@ async def register(payload: RegisterIn):
         "total_support_score": 0,
         "credit_balance": 200,  # welcome credits
         "language": "fr",
+        "referred_by": referred_by,
+        "referral_bonus_triggered": False,
         "created_at": datetime.now(timezone.utc),
     }
     await db.users.insert_one(user_doc)
@@ -772,6 +864,14 @@ async def interact(payload: InteractionIn, user: dict = Depends(get_current_user
     await db.interactions.insert_one(interaction_doc)
     await db.projects.update_one({"id": payload.project_id}, {"$inc": increments})
 
+    # Apply funding models (A/B/C/D) — convert points + views into raised USD
+    views_delta = 1 if payload.type == "view" else 0
+    usd_delta = apply_funding_models(project, points, views_delta)
+    if usd_delta > 0:
+        await db.projects.update_one(
+            {"id": payload.project_id}, {"$inc": {"raised_amount": usd_delta}}
+        )
+
     # check tier
     new_score = float(project.get("support_score", 0)) + points
     new_tier = compute_tier(new_score)
@@ -781,6 +881,20 @@ async def interact(payload: InteractionIn, user: dict = Depends(get_current_user
             {"id": payload.project_id}, {"$set": {"tier_unlocked": new_tier}}
         )
         tier_changed = True
+        # Tier bonus (Model C/D specific)
+        bonus_usd = tier_bonus_usd(project, new_tier)
+        if bonus_usd > 0:
+            await db.projects.update_one(
+                {"id": payload.project_id}, {"$inc": {"raised_amount": bonus_usd}}
+            )
+        # Notify creator
+        await push_notification(
+            project["creator_id"],
+            "tier_unlock",
+            f"🏆 Palier {new_tier.upper()} débloqué !",
+            f"Ton projet « {project.get('title','')[:40]} » vient d'atteindre le palier {new_tier}.",
+            {"project_id": payload.project_id, "tier": new_tier},
+        )
 
     # creator total
     await db.users.update_one(
@@ -802,6 +916,7 @@ async def interact(payload: InteractionIn, user: dict = Depends(get_current_user
     return {
         "ok": True,
         "points_added": points,
+        "usd_added": round(usd_delta, 4),
         "new_tier": new_tier,
         "credits_earned": earned,
         "credit_balance": new_balance,
@@ -872,6 +987,15 @@ async def donate(payload: DonationIn, user: dict = Depends(get_current_user)):
         await db.projects.update_one(
             {"id": payload.project_id}, {"$set": {"tier_unlocked": new_tier}}
         )
+
+    # Notify creator of donation
+    await push_notification(
+        project["creator_id"],
+        "donation_received",
+        f"💰 Don de ${float(payload.amount):.2f}",
+        f"Tu as reçu un don sur « {project.get('title','')[:40]} » ({payload.method}).",
+        {"project_id": payload.project_id, "amount": float(payload.amount)},
+    )
 
     return donation
 
@@ -1164,11 +1288,52 @@ async def credit_gift(payload: CreditGiftIn, user: dict = Depends(get_current_us
     })
     new_self = await add_credits(user["id"], -payload.credits, "gift_sent", gift_id)
     new_target = await add_credits(target["id"], payload.credits, "gift_received", gift_id)
+
+    # ---- Referral double-bonus ----
+    # If the recipient was referred by this sender AND registered recently AND
+    # hasn't yet triggered the referral bonus, reward the sender with the same
+    # amount and the recipient with an additional bonus.
+    referral_bonus_amount = 0
+    if (
+        target.get("referred_by") == user["id"]
+        and not target.get("referral_bonus_triggered")
+    ):
+        created = target.get("created_at")
+        if isinstance(created, str):
+            created = datetime.fromisoformat(created)
+        if created and created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if created and (datetime.now(timezone.utc) - created).days <= REFERRAL_BONUS_WINDOW_DAYS:
+            referral_bonus_amount = payload.credits  # double the gift
+            new_self = await add_credits(user["id"], referral_bonus_amount, "referral_bonus", target["id"])
+            await add_credits(target["id"], int(referral_bonus_amount * 0.5), "referral_welcome", user["id"])
+            await db.users.update_one(
+                {"id": target["id"]}, {"$set": {"referral_bonus_triggered": True}}
+            )
+            # Notify both
+            await push_notification(
+                user["id"],
+                "referral_bonus",
+                "🎉 Bonus de parrainage !",
+                f"Tu as reçu {referral_bonus_amount} crédits pour avoir parrainé {target.get('name')}.",
+                {"gift_id": gift_id},
+            )
+
+    # Notify recipient of the gift
+    await push_notification(
+        target["id"],
+        "gift_received",
+        "🎁 Cadeau reçu",
+        f"{user.get('name','Quelqu''un')} t'a offert {payload.credits} crédits.",
+        {"gift_id": gift_id, "from": user.get("name")},
+    )
+
     return {
         "ok": True,
         "gift_id": gift_id,
         "credit_balance": new_self,
         "to": {"name": target.get("name"), "balance_after": new_target},
+        "referral_bonus": referral_bonus_amount,
     }
 
 
@@ -1187,6 +1352,55 @@ async def credit_daily_bonus(user: dict = Depends(get_current_user)):
     })
     new_balance = await add_credits(user["id"], CREDIT_EARN["daily_login"], "daily_login", today)
     return {"ok": True, "credits_added": CREDIT_EARN["daily_login"], "credit_balance": new_balance}
+
+
+# ---------------------------------------------------------------------------
+# NOTIFICATIONS (in-app feed + optional Expo push relay)
+# ---------------------------------------------------------------------------
+
+@api.get("/notifications/me")
+async def my_notifications(limit: int = 30, user: dict = Depends(get_current_user)):
+    cur = db.notifications.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).limit(limit)
+    items = await cur.to_list(limit)
+    unread = await db.notifications.count_documents({"user_id": user["id"], "read": False})
+    return {"items": items, "unread": unread}
+
+
+@api.post("/notifications/read-all")
+async def mark_all_read(user: dict = Depends(get_current_user)):
+    res = await db.notifications.update_many({"user_id": user["id"], "read": False}, {"$set": {"read": True}})
+    return {"ok": True, "updated": res.modified_count}
+
+
+@api.post("/notifications/push-token")
+async def register_push_token(payload: PushTokenIn, user: dict = Depends(get_current_user)):
+    """Mobile app calls this with the Expo push token once Notifications.getExpoPushTokenAsync resolves."""
+    if not payload.token:
+        raise HTTPException(400, "token required")
+    await db.users.update_one({"id": user["id"]}, {"$set": {"push_token": payload.token}})
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# REFERRAL
+# ---------------------------------------------------------------------------
+
+@api.get("/referral/me")
+async def my_referral(user: dict = Depends(get_current_user)):
+    """Returns the user's referral link and stats."""
+    referred_count = await db.users.count_documents({"referred_by": user["id"]})
+    bonuses = await db.credit_transactions.aggregate([
+        {"$match": {"user_id": user["id"], "reason": "referral_bonus"}},
+        {"$group": {"_id": None, "total": {"$sum": "$delta"}}},
+    ]).to_list(1)
+    total_bonus = bonuses[0]["total"] if bonuses else 0
+    return {
+        "referrer_id": user["id"],
+        "invite_code": user["id"].replace("u_", "").upper(),
+        "referred_count": referred_count,
+        "total_bonus_earned": int(total_bonus),
+        "bonus_window_days": REFERRAL_BONUS_WINDOW_DAYS,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1410,6 +1624,8 @@ async def startup():
     await db.credit_gifts.create_index("to_user_id")
     await db.credit_daily.create_index([("user_id", 1), ("day", 1)], unique=True)
     await db.interactions.create_index("created_at")
+    await db.notifications.create_index("user_id")
+    await db.notifications.create_index("created_at")
 
     creator_id = await seed_accounts()
     await seed_projects(creator_id)

@@ -122,6 +122,15 @@ export const api = {
   // top of month
   topOfMonth: () => request("/projects/top-of-month", { auth: false }),
 
+  // notifications
+  notifications: () => request("/notifications/me"),
+  markNotifsRead: () => request("/notifications/read-all", { method: "POST" }),
+  registerPushToken: (token: string) =>
+    request("/notifications/push-token", { method: "POST", body: { token } }),
+
+  // referral
+  myReferral: () => request("/referral/me"),
+
   // language
   setLanguage: (language: string) =>
     request("/auth/language", { method: "POST", body: { language } }),

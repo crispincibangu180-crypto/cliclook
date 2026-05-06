@@ -22,6 +22,7 @@ import {
   ChevronRight,
   Coins,
   Globe,
+  Gift,
 } from "lucide-react-native";
 import { api } from "../../src/api";
 import { useAuth } from "../../src/auth";
@@ -109,7 +110,7 @@ export default function Profile() {
           </View>
         </View>
 
-        {/* Quick links: Credits + Language */}
+        {/* Quick links: Credits + Language + Referral */}
         <View style={styles.linksRow}>
           <TouchableOpacity testID="profile-credits" style={styles.linkCard} onPress={() => router.push("/credits")} activeOpacity={0.85}>
             <View style={[styles.linkIcon, { backgroundColor: COLORS.primaryMuted }]}>
@@ -117,9 +118,17 @@ export default function Profile() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.linkTitle}>{t("credits.title")}</Text>
-              <Text style={styles.linkSub}>{(user.credit_balance ?? 0).toLocaleString()} {t("common.credits")}</Text>
+              <Text style={styles.linkSub}>{(user.credit_balance ?? 0).toLocaleString()}</Text>
             </View>
-            <ChevronRight color={COLORS.textTertiary} size={18} />
+          </TouchableOpacity>
+          <TouchableOpacity testID="profile-referral" style={styles.linkCard} onPress={() => router.push("/referral")} activeOpacity={0.85}>
+            <View style={[styles.linkIcon, { backgroundColor: "rgba(217,96,59,0.15)" }]}>
+              <Gift color={COLORS.secondary} size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.linkTitle}>Parrainage</Text>
+              <Text style={styles.linkSub}>×2 sur cadeaux</Text>
+            </View>
           </TouchableOpacity>
           <TouchableOpacity testID="profile-language" style={styles.linkCard} onPress={() => router.push("/language")} activeOpacity={0.85}>
             <View style={[styles.linkIcon, { backgroundColor: "rgba(34,197,94,0.15)" }]}>
@@ -129,7 +138,6 @@ export default function Profile() {
               <Text style={styles.linkTitle}>{t("profile.language")}</Text>
               <Text style={styles.linkSub}>{langInfo?.flag} {langInfo?.label}</Text>
             </View>
-            <ChevronRight color={COLORS.textTertiary} size={18} />
           </TouchableOpacity>
         </View>
 

@@ -54,6 +54,8 @@ export default function RootLayout() {
               <Stack.Screen name="onboarding" />
               <Stack.Screen name="credits" options={{ animation: "slide_from_right" }} />
               <Stack.Screen name="language" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
+              <Stack.Screen name="notifications" options={{ animation: "slide_from_right" }} />
+              <Stack.Screen name="referral" options={{ animation: "slide_from_right" }} />
             </Stack>
           </AuthProvider>
         </I18nProvider>

@@ -14,7 +14,7 @@ import {
 import Animated, { useSharedValue, useAnimatedStyle, withSpring, withSequence, withTiming } from "react-native-reanimated";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { Heart, MessageCircle, Share2, DollarSign, Bookmark, Flame, Lock, Coins } from "lucide-react-native";
+import { Heart, MessageCircle, Share2, DollarSign, Bookmark, Flame, Lock, Coins, Bell } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { api } from "../../src/api";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
@@ -37,6 +37,7 @@ export default function Feed() {
   const [domain, setDomain] = useState<string>("Tous");
   const [activeIdx, setActiveIdx] = useState(0);
   const [liked, setLiked] = useState<Record<string, boolean>>({});
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const load = useCallback(
     async (d: string = domain) => {
@@ -56,6 +57,23 @@ export default function Feed() {
   useEffect(() => {
     load(domain);
   }, [domain, load]);
+
+  useEffect(() => {
+    // fetch unread notification count on mount + every 30s
+    let active = true;
+    const tick = async () => {
+      try {
+        const r: any = await api.notifications();
+        if (active) setUnreadCount(r.unread || 0);
+      } catch {}
+    };
+    tick();
+    const interval = setInterval(tick, 30000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   const onViewable = useRef(({ viewableItems }: { viewableItems: ViewToken[] }) => {
     const v = viewableItems[0];
@@ -133,7 +151,22 @@ export default function Feed() {
       <SafeAreaView edges={["top"]} pointerEvents="box-none" style={styles.topOverlay}>
         <View style={styles.brandRow}>
           <Text style={styles.brand}>cliclook</Text>
-          <Text style={styles.brandTag}>{domain}</Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 12 }}>
+            <Text style={styles.brandTag}>{domain}</Text>
+            <TouchableOpacity
+              testID="feed-bell"
+              onPress={() => router.push("/notifications")}
+              style={styles.bellBtn}
+              hitSlop={8}
+            >
+              <Bell color={COLORS.textPrimary} size={18} />
+              {unreadCount > 0 ? (
+                <View style={styles.bellBadge}>
+                  <Text style={styles.bellBadgeText}>{unreadCount > 9 ? "9+" : String(unreadCount)}</Text>
+                </View>
+              ) : null}
+            </TouchableOpacity>
+          </View>
         </View>
         <FlatList
           data={DOMAINS}
@@ -329,6 +362,9 @@ const styles = StyleSheet.create({
   },
   brand: { fontFamily: FONT.display, color: COLORS.textPrimary, fontSize: 22, letterSpacing: -0.5 },
   brandTag: { fontFamily: FONT.semibold, color: COLORS.primary, fontSize: 13 },
+  bellBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.5)", borderWidth: 1, borderColor: "rgba(255,255,255,0.12)" },
+  bellBadge: { position: "absolute", top: -2, right: -2, minWidth: 16, height: 16, paddingHorizontal: 4, borderRadius: 8, backgroundColor: COLORS.error, alignItems: "center", justifyContent: "center" },
+  bellBadgeText: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 9 },
   chip: {
     paddingHorizontal: 14,
     paddingVertical: 8,

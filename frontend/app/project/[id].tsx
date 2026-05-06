@@ -168,6 +168,31 @@ export default function ProjectDetail() {
               </View>
             </View>
 
+            {/* Funding models active on this project */}
+            <View style={styles.card}>
+              <Text style={styles.cardLabel}>Modèles de financement</Text>
+              <View style={styles.modelsRow}>
+                {(["A", "B", "C", "D"] as const).map((m) => {
+                  const active = (project.funding_models || ["D"]).includes(m);
+                  return (
+                    <View
+                      key={m}
+                      testID={`project-model-${m}`}
+                      style={[styles.modelChip, active && styles.modelChipActive]}
+                    >
+                      <Text style={[styles.modelKey, active && { color: COLORS.primary }]}>{m}</Text>
+                      <Text style={[styles.modelDesc, active && { color: COLORS.textPrimary }]}>
+                        {m === "A" && "SS direct"}
+                        {m === "B" && "Audience"}
+                        {m === "C" && "Paliers"}
+                        {m === "D" && "Hybride"}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+
             {/* Description */}
             <Text style={styles.section}>À propos du projet</Text>
             <Text style={styles.desc}>{project.description}</Text>
@@ -275,6 +300,11 @@ const styles = StyleSheet.create({
   ladder: { flexDirection: "row", justifyContent: "space-between", marginTop: SPACING.md },
   ladderStep: { alignItems: "center", gap: 6 },
   ladderText: { fontFamily: FONT.bold, color: COLORS.textTertiary, fontSize: 11 },
+  modelsRow: { flexDirection: "row", gap: 8, marginTop: SPACING.md },
+  modelChip: { flex: 1, alignItems: "center", padding: SPACING.sm, borderRadius: RADIUS.md, backgroundColor: COLORS.surfaceElevated, borderWidth: 1, borderColor: COLORS.border, opacity: 0.5 },
+  modelChipActive: { opacity: 1, borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
+  modelKey: { fontFamily: FONT.display, color: COLORS.textTertiary, fontSize: 18, letterSpacing: -0.5 },
+  modelDesc: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 9, marginTop: 2 },
 
   section: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 16, marginTop: SPACING.md, letterSpacing: -0.3 },
   desc: { fontFamily: FONT.body, color: COLORS.textSecondary, fontSize: 14, lineHeight: 22, marginTop: 6 },
