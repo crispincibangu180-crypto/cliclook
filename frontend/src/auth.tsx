@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { api } from "./api";
+import { registerPush } from "./push";
 
 export type User = {
   id: string;
@@ -38,6 +39,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const u = await api.me();
       setUser(u as User);
+      // best-effort push registration after we know we're authenticated
+      registerPush().catch(() => {});
     } catch {
       setUser(null);
       await api.clearToken();
@@ -55,18 +58,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const r: any = await api.login({ email, password });
     await api.setToken(r.access_token);
     setUser(r.user);
+    registerPush().catch(() => {});
   };
 
   const register = async (email: string, password: string, name: string, role?: string) => {
     const r: any = await api.register({ email, password, name, role });
     await api.setToken(r.access_token);
     setUser(r.user);
+    registerPush().catch(() => {});
   };
 
   const loginWithGoogleSession = async (sessionId: string) => {
     const r: any = await api.googleSession(sessionId);
     await api.setToken(r.access_token);
     setUser(r.user);
+    registerPush().catch(() => {});
   };
 
   const logout = async () => {
