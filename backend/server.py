@@ -409,9 +409,12 @@ def tier_bonus_usd(project: dict, tier_key: str) -> float:
     return float(TIER_USD_BONUS.get(tier_key, 0)) * mult
 
 
-async def project_to_public(p: dict) -> dict:
-    creator = await db.users.find_one({"id": p["creator_id"]}, {"_id": 0, "name": 1, "picture": 1})
-    creator = creator or {"name": "Anonyme", "picture": None}
+async def project_to_public(p: dict, creator_map: Optional[dict] = None) -> dict:
+    if creator_map is not None:
+        creator = creator_map.get(p["creator_id"]) or {"name": "Anonyme", "picture": None}
+    else:
+        creator = await db.users.find_one({"id": p["creator_id"]}, {"_id": 0, "name": 1, "picture": 1})
+        creator = creator or {"name": "Anonyme", "picture": None}
     raised = float(p.get("raised_amount", 0))
     objective = float(p.get("objective_amount", 1))
     return {
@@ -438,6 +441,18 @@ async def project_to_public(p: dict) -> dict:
         "moderation_status": p.get("moderation_status", "approved"),
         "created_at": p.get("created_at", datetime.now(timezone.utc)),
     }
+
+
+async def build_creator_map(projects: List[dict]) -> dict:
+    """Single batched lookup of all creators referenced by a list of projects."""
+    creator_ids = list({p["creator_id"] for p in projects if p.get("creator_id")})
+    if not creator_ids:
+        return {}
+    cur = db.users.find(
+        {"id": {"$in": creator_ids}}, {"_id": 0, "id": 1, "name": 1, "picture": 1}
+    )
+    creators = await cur.to_list(len(creator_ids))
+    return {c["id"]: c for c in creators}
 
 
 def compute_tier(score: float) -> Optional[str]:
@@ -728,22 +743,33 @@ async def feed(domain: Optional[str] = None, limit: int = 20):
         query["domain"] = domain
     cursor = db.projects.find(query, {"_id": 0}).sort("support_score", -1).limit(limit)
     projects = await cursor.to_list(limit)
-    return [await project_to_public(p) for p in projects]
+    cmap = await build_creator_map(projects)
+    return [await project_to_public(p, cmap) for p in projects]
 
 
 @api.get("/projects/discover")
 async def discover(limit: int = 30):
     """Returns categorized lists for the discover screen."""
     out = {"trending": [], "by_domain": {}}
+    # Collect all projects in a single batch first to optimise creator lookups.
     trending_cursor = db.projects.find(
         {"moderation_status": {"$ne": "rejected"}}, {"_id": 0}
     ).sort("support_score", -1).limit(8)
-    out["trending"] = [await project_to_public(p) async for p in trending_cursor]
+    trending = await trending_cursor.to_list(8)
+
+    by_domain_raw: dict = {}
     for d in DOMAINS:
         cur = db.projects.find(
             {"domain": d, "moderation_status": {"$ne": "rejected"}}, {"_id": 0}
         ).sort("created_at", -1).limit(6)
-        out["by_domain"][d] = [await project_to_public(p) async for p in cur]
+        by_domain_raw[d] = await cur.to_list(6)
+
+    all_projects = trending + [p for arr in by_domain_raw.values() for p in arr]
+    cmap = await build_creator_map(all_projects)
+
+    out["trending"] = [await project_to_public(p, cmap) for p in trending]
+    for d, arr in by_domain_raw.items():
+        out["by_domain"][d] = [await project_to_public(p, cmap) for p in arr]
     return out
 
 
@@ -767,16 +793,20 @@ async def top_of_month():
             .limit(3)
         )
         items = await cur.to_list(3)
-        return {"period_days": 30, "items": [await project_to_public(p) for p in items]}
+        cmap = await build_creator_map(items)
+        return {"period_days": 30, "items": [await project_to_public(p, cmap) for p in items]}
 
+    # batch fetch projects
+    proj_cur = db.projects.find({"id": {"$in": ids}}, {"_id": 0})
+    projects_map = {p["id"]: p for p in await proj_cur.to_list(len(ids))}
+    items_raw = [projects_map[pid] for pid in ids if pid in projects_map and projects_map[pid].get("moderation_status") != "rejected"]
+    cmap = await build_creator_map(items_raw)
     items = []
-    for pid in ids:
-        p = await db.projects.find_one({"id": pid}, {"_id": 0})
-        if p and p.get("moderation_status") != "rejected":
-            d = await project_to_public(p)
-            recent_row = next((r for r in rows if r["_id"] == pid), {})
-            d["recent_score"] = float(recent_row.get("recent_score", 0))
-            items.append(d)
+    for p in items_raw:
+        d = await project_to_public(p, cmap)
+        recent_row = next((r for r in rows if r["_id"] == p["id"]), {})
+        d["recent_score"] = float(recent_row.get("recent_score", 0))
+        items.append(d)
     return {"period_days": 30, "items": items}
 
 
@@ -798,7 +828,8 @@ async def project_comments(project_id: str, limit: int = 50):
 async def user_projects(user_id: str):
     cur = db.projects.find({"creator_id": user_id}, {"_id": 0}).sort("created_at", -1)
     items = await cur.to_list(100)
-    return [await project_to_public(p) for p in items]
+    cmap = await build_creator_map(items)
+    return [await project_to_public(p, cmap) for p in items]
 
 
 # ---------------------------------------------------------------------------
