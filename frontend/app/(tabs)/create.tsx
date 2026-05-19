@@ -14,8 +14,9 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Camera, CheckCircle, ChevronRight, ChevronLeft, ShieldCheck } from "lucide-react-native";
+import { Camera, CheckCircle, ChevronRight, ChevronLeft, ShieldCheck, FileText, X } from "lucide-react-native";
 import { api } from "../../src/api";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 
@@ -27,6 +28,8 @@ const FUNDING_MODELS = [
   { key: "D", label: "D — Hybride (recommandé)", desc: "Tout combiné" },
 ];
 
+type DocItem = { name: string; type: string; data_url: string; size: number };
+
 export default function Create() {
   const router = useRouter();
   const [step, setStep] = useState(0);
@@ -36,6 +39,7 @@ export default function Create() {
   const [objective, setObjective] = useState("");
   const [models, setModels] = useState<string[]>(["D"]);
   const [cover, setCover] = useState<string | null>(null);
+  const [documents, setDocuments] = useState<DocItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
   const toggleModel = (k: string) =>
@@ -44,7 +48,7 @@ export default function Create() {
   const pickImage = async () => {
     const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Permission requise", "Active l’accès aux photos pour ajouter une couverture.");
+      Alert.alert("Permission requise", "Active l'accès aux photos pour ajouter une couverture.");
       return;
     }
     const r = await ImagePicker.launchImageLibraryAsync({
@@ -58,6 +62,43 @@ export default function Create() {
       setCover(data);
     }
   };
+
+  const pickDocument = async () => {
+    try {
+      const r = await DocumentPicker.getDocumentAsync({
+        type: ["application/pdf", "image/*", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/plain"],
+        multiple: false,
+        copyToCacheDirectory: true,
+      });
+      if (r.canceled || !r.assets?.[0]) return;
+      const f = r.assets[0];
+      if (f.size && f.size > 4 * 1024 * 1024) {
+        Alert.alert("Fichier trop lourd", "Maximum 4 Mo par document.");
+        return;
+      }
+      // Read as base64
+      let dataUrl: string;
+      try {
+        const resp = await fetch(f.uri);
+        const blob = await resp.blob();
+        dataUrl = await new Promise<string>((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result || ""));
+          fr.onerror = () => rej(fr.error);
+          fr.readAsDataURL(blob);
+        });
+      } catch (e) {
+        Alert.alert("Erreur", "Impossible de lire ce fichier.");
+        return;
+      }
+      setDocuments((arr) => [...arr, { name: f.name, type: f.mimeType || "application/octet-stream", data_url: dataUrl, size: f.size || 0 }]);
+    } catch (e: any) {
+      Alert.alert("Erreur", e?.message || "Impossible de sélectionner ce document.");
+    }
+  };
+
+  const removeDocument = (idx: number) =>
+    setDocuments((arr) => arr.filter((_, i) => i !== idx));
 
   const submit = async () => {
     if (!title || !description || !objective) {
@@ -78,6 +119,7 @@ export default function Create() {
         objective_amount: obj,
         funding_models: models.length ? models : ["D"],
         cover_image: cover,
+        documents: documents.length ? documents : undefined,
       });
       Alert.alert("Projet publié 🎉", `« ${r.title} » est en ligne et modéré: ${r.moderation_status}`);
       reset();
@@ -181,10 +223,32 @@ export default function Create() {
                 keyboardType="numeric"
                 style={styles.input}
               />
+
+              <Text style={[styles.label, { marginTop: SPACING.lg }]}>Documents (PDF, DOC, images…)</Text>
+              <Text style={styles.help}>Ajoute jusqu'à 5 documents (max 4 Mo chacun)</Text>
+              {documents.map((d, i) => (
+                <View key={i} style={styles.docRow} testID={`create-doc-${i}`}>
+                  <FileText color={COLORS.primary} size={16} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.docName} numberOfLines={1}>{d.name}</Text>
+                    <Text style={styles.docMeta}>{(d.size / 1024).toFixed(0)} Ko · {d.type.split("/").pop()}</Text>
+                  </View>
+                  <TouchableOpacity testID={`create-doc-remove-${i}`} onPress={() => removeDocument(i)} hitSlop={8}>
+                    <X color={COLORS.error} size={16} />
+                  </TouchableOpacity>
+                </View>
+              ))}
+              {documents.length < 5 ? (
+                <TouchableOpacity testID="create-pick-doc" style={styles.docPick} onPress={pickDocument} activeOpacity={0.85}>
+                  <FileText color={COLORS.textSecondary} size={18} />
+                  <Text style={styles.docPickText}>+ Ajouter un document</Text>
+                </TouchableOpacity>
+              ) : null}
+
               <View style={styles.lockNotice}>
                 <ShieldCheck color={COLORS.success} size={14} />
                 <Text style={styles.lockNoticeText}>
-                  Les fonds sont verrouillés tant que ton objectif n’est pas atteint. Sécurité maximale.
+                  Les fonds sont verrouillés tant que ton objectif n'est pas atteint. Sécurité maximale.
                 </Text>
               </View>
             </View>
@@ -307,6 +371,11 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   imgPickText: { fontFamily: FONT.medium, color: COLORS.textSecondary, fontSize: 13 },
+  docRow: { flexDirection: "row", alignItems: "center", gap: SPACING.sm, padding: SPACING.sm, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, marginTop: 6 },
+  docName: { fontFamily: FONT.semibold, color: COLORS.textPrimary, fontSize: 12 },
+  docMeta: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 10, marginTop: 1 },
+  docPick: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: 8, paddingVertical: 12, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderStyle: "dashed" },
+  docPickText: { fontFamily: FONT.semibold, color: COLORS.textSecondary, fontSize: 13 },
 
   lockNotice: {
     flexDirection: "row",

@@ -56,6 +56,8 @@ export default function RootLayout() {
               <Stack.Screen name="language" options={{ presentation: "modal", animation: "slide_from_bottom" }} />
               <Stack.Screen name="notifications" options={{ animation: "slide_from_right" }} />
               <Stack.Screen name="referral" options={{ animation: "slide_from_right" }} />
+              <Stack.Screen name="about" options={{ animation: "slide_from_right" }} />
+              <Stack.Screen name="privacy" options={{ animation: "slide_from_right" }} />
             </Stack>
           </AuthProvider>
         </I18nProvider>

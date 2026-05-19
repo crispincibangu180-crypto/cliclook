@@ -141,6 +141,10 @@ export default function Profile() {
           </TouchableOpacity>
         </View>
 
+        <TouchableOpacity testID="profile-about" style={styles.aboutLink} onPress={() => router.push("/about")} activeOpacity={0.85}>
+          <Text style={styles.aboutLinkText}>À propos · cliclook v1.3</Text>
+        </TouchableOpacity>
+
         {/* AI insights */}
         <View style={styles.actionsRow}>
           <TouchableOpacity testID="profile-ask-coach" style={styles.bigBtn} onPress={askInsights} activeOpacity={0.85}>
@@ -245,6 +249,8 @@ const styles = StyleSheet.create({
   linkIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   linkTitle: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },
   linkSub: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2 },
+  aboutLink: { alignItems: "center", paddingVertical: SPACING.md, marginHorizontal: SPACING.lg, marginTop: SPACING.md, borderRadius: RADIUS.pill, backgroundColor: "rgba(255,255,255,0.04)" },
+  aboutLinkText: { fontFamily: FONT.semibold, color: COLORS.textTertiary, fontSize: 12 },
   bigBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, paddingVertical: 14, borderRadius: RADIUS.pill, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   bigBtnText: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },
 

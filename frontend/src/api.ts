@@ -119,6 +119,15 @@ export const api = {
     request("/credits/gift", { method: "POST", body }),
   dailyBonus: () => request("/credits/daily-bonus", { method: "POST" }),
 
+  // stripe
+  stripeCheckoutSession: (body: { package_key: string; origin_url: string }) =>
+    request("/payments/stripe/checkout/session", { method: "POST", body }),
+  stripeCheckoutStatus: (sessionId: string) =>
+    request(`/payments/stripe/checkout/status/${sessionId}`),
+
+  // about
+  about: () => request("/about", { auth: false }),
+
   // top of month
   topOfMonth: () => request("/projects/top-of-month", { auth: false }),
 

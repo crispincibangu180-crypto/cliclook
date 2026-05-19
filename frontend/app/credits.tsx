@@ -86,6 +86,41 @@ export default function CreditsScreen() {
   const purchase = async (pkg: any) => {
     setPurchasing(pkg.key);
     try {
+      // Open Stripe Checkout via expo-web-browser when on a real device, else
+      // fall back to the demo (instant) flow.
+      const origin =
+        (typeof window !== "undefined" && window.location ? window.location.origin : null) ||
+        process.env.EXPO_PUBLIC_BACKEND_URL ||
+        "https://compliance-hub-666.preview.emergentagent.com";
+      try {
+        const sess: any = await api.stripeCheckoutSession({ package_key: pkg.key, origin_url: origin });
+        if (sess?.url) {
+          if (Platform.OS === "web") {
+            // open in a new tab
+            (window as any).location.href = sess.url;
+          } else {
+            const WebBrowser = await import("expo-web-browser");
+            await WebBrowser.openAuthSessionAsync(sess.url, `${origin}/credits?session_id=${sess.session_id}`);
+            // poll status
+            for (let i = 0; i < 6; i++) {
+              try {
+                const st: any = await api.stripeCheckoutStatus(sess.session_id);
+                if (st.payment_status === "paid") {
+                  Alert.alert("✨", `+${pkg.credits} ${t("common.credits")}`);
+                  break;
+                }
+              } catch {}
+              await new Promise((r) => setTimeout(r, 1500));
+            }
+            await Promise.all([refresh(), load()]);
+          }
+          return;
+        }
+      } catch (stripeErr: any) {
+        // Stripe not configured or error -> fall back to demo
+        console.warn("stripe fallback to demo:", stripeErr?.message);
+      }
+      // demo fallback
       const r: any = await api.creditPurchase({ package_key: pkg.key, method: "demo" });
       Alert.alert("✨", `+${r.credits_added} ${t("common.credits")}`);
       await Promise.all([refresh(), load()]);

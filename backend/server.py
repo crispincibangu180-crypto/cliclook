@@ -64,8 +64,8 @@ CREDIT_PACKAGES = [
     {
         "key": "spark",
         "label_fr": "Étincelle",
-        "credits": 300,
-        "price_usd": 0.30,
+        "credits": 500,
+        "price_usd": 0.50,
         "bonus_pct": 0,
         "tag": "solidarity",
     },
@@ -233,6 +233,7 @@ class ProjectIn(BaseModel):
     domain: str
     cover_image: Optional[str] = None  # base64 or URL
     media_url: Optional[str] = None
+    documents: Optional[List[dict]] = None  # [{name, type, data_url}]
     objective_amount: float = Field(gt=0)
     funding_models: List[Literal["A", "B", "C", "D"]] = ["D"]
 
@@ -439,6 +440,7 @@ async def project_to_public(p: dict, creator_map: Optional[dict] = None) -> dict
         "tier_unlocked": p.get("tier_unlocked"),
         "locked": raised < objective,
         "moderation_status": p.get("moderation_status", "approved"),
+        "documents": p.get("documents", []),
         "created_at": p.get("created_at", datetime.now(timezone.utc)),
     }
 
@@ -716,6 +718,7 @@ async def create_project(payload: ProjectIn, user: dict = Depends(get_current_us
         "domain": payload.domain if payload.domain in DOMAINS else "Tech",
         "cover_image": payload.cover_image,
         "media_url": payload.media_url,
+        "documents": payload.documents or [],
         "objective_amount": float(payload.objective_amount),
         "raised_amount": 0.0,
         "support_score": 0.0,
@@ -826,7 +829,7 @@ async def project_comments(project_id: str, limit: int = 50):
 
 @api.get("/users/{user_id}/projects")
 async def user_projects(user_id: str):
-    cur = db.projects.find({"creator_id": user_id}, {"_id": 0}).sort("created_at", -1)
+    cur = db.projects.find({"creator_id": user_id}, {"_id": 0}).sort("created_at", -1).limit(100)
     items = await cur.to_list(100)
     cmap = await build_creator_map(items)
     return [await project_to_public(p, cmap) for p in items]
@@ -1176,7 +1179,7 @@ class CreditGiftIn(BaseModel):
 
 
 class LanguageIn(BaseModel):
-    language: Literal["fr", "en", "sw", "ln", "pt", "ar"]
+    language: Literal["fr", "en", "sw", "ln", "pt", "ar", "lua"]
 
 
 @api.get("/credits/packages")
@@ -1435,6 +1438,149 @@ async def my_referral(user: dict = Depends(get_current_user)):
 
 
 # ---------------------------------------------------------------------------
+# STRIPE — credit pack purchase via Checkout (TEST mode)
+# ---------------------------------------------------------------------------
+
+class StripeCheckoutIn(BaseModel):
+    package_key: str
+    origin_url: str  # e.g. https://compliance-hub-666.preview.emergentagent.com
+
+
+@api.post("/payments/stripe/checkout/session")
+async def stripe_checkout_session(payload: StripeCheckoutIn, user: dict = Depends(get_current_user)):
+    pkg = next((p for p in CREDIT_PACKAGES if p["key"] == payload.package_key), None)
+    if not pkg:
+        raise HTTPException(404, "Package introuvable")
+    api_key = os.environ.get("STRIPE_API_KEY")
+    if not api_key or not api_key.startswith("sk_"):
+        raise HTTPException(503, "Stripe non configuré")
+    try:
+        from emergentintegrations.payments.stripe.checkout import (
+            StripeCheckout, CheckoutSessionRequest,
+        )
+    except Exception as e:
+        raise HTTPException(503, f"Stripe SDK indisponible: {e}")
+
+    origin = payload.origin_url.rstrip("/")
+    success_url = f"{origin}/credits?session_id={{CHECKOUT_SESSION_ID}}"
+    cancel_url = f"{origin}/credits?cancelled=1"
+    sc = StripeCheckout(api_key=api_key, webhook_url=f"{origin}/api/webhook/stripe")
+    req = CheckoutSessionRequest(
+        amount=float(pkg["price_usd"]),
+        currency="usd",
+        success_url=success_url,
+        cancel_url=cancel_url,
+        metadata={"user_id": user["id"], "package_key": pkg["key"], "credits": str(pkg["credits"])},
+    )
+    session = await sc.create_checkout_session(req)
+
+    await db.payment_transactions.insert_one({
+        "id": f"pt_{uuid.uuid4().hex[:12]}",
+        "user_id": user["id"],
+        "session_id": session.session_id,
+        "package_key": pkg["key"],
+        "amount_usd": float(pkg["price_usd"]),
+        "credits": int(pkg["credits"]),
+        "status": "pending",
+        "payment_status": "unpaid",
+        "credits_granted": False,
+        "created_at": datetime.now(timezone.utc),
+    })
+    return {"url": session.url, "session_id": session.session_id}
+
+
+@api.get("/payments/stripe/checkout/status/{session_id}")
+async def stripe_checkout_status(session_id: str, user: dict = Depends(get_current_user)):
+    api_key = os.environ.get("STRIPE_API_KEY")
+    if not api_key:
+        raise HTTPException(503, "Stripe non configuré")
+    from emergentintegrations.payments.stripe.checkout import StripeCheckout
+    sc = StripeCheckout(api_key=api_key, webhook_url="")
+    status = await sc.get_checkout_status(session_id)
+    txn = await db.payment_transactions.find_one({"session_id": session_id, "user_id": user["id"]}, {"_id": 0})
+    if txn and status.payment_status == "paid" and not txn.get("credits_granted"):
+        # grant credits exactly once
+        upd = await db.payment_transactions.update_one(
+            {"session_id": session_id, "credits_granted": False},
+            {"$set": {"credits_granted": True, "status": status.status, "payment_status": status.payment_status}},
+        )
+        if upd.modified_count == 1:
+            await add_credits(user["id"], int(txn["credits"]), f"stripe_purchase_{txn['package_key']}", session_id)
+            await push_notification(
+                user["id"], "credits_purchased",
+                "💳 Achat confirmé",
+                f"+{txn['credits']} crédits ajoutés à ton solde.",
+                {"session_id": session_id},
+            )
+    elif txn:
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {"status": status.status, "payment_status": status.payment_status}},
+        )
+    return {
+        "session_id": session_id,
+        "status": status.status,
+        "payment_status": status.payment_status,
+        "amount_total": status.amount_total,
+        "currency": status.currency,
+        "credits_granted": (txn or {}).get("credits_granted", False),
+    }
+
+
+@api.post("/webhook/stripe")
+async def stripe_webhook(request: Request):
+    api_key = os.environ.get("STRIPE_API_KEY")
+    if not api_key:
+        return {"ok": False}
+    from emergentintegrations.payments.stripe.checkout import StripeCheckout
+    body = await request.body()
+    sig = request.headers.get("Stripe-Signature", "")
+    sc = StripeCheckout(api_key=api_key, webhook_url="")
+    try:
+        evt = await sc.handle_webhook(body, sig)
+    except Exception:
+        return {"ok": False}
+    if evt.payment_status == "paid":
+        txn = await db.payment_transactions.find_one({"session_id": evt.session_id}, {"_id": 0})
+        if txn and not txn.get("credits_granted"):
+            upd = await db.payment_transactions.update_one(
+                {"session_id": evt.session_id, "credits_granted": False},
+                {"$set": {"credits_granted": True, "status": "complete", "payment_status": "paid"}},
+            )
+            if upd.modified_count == 1:
+                await add_credits(txn["user_id"], int(txn["credits"]), f"stripe_purchase_{txn['package_key']}", evt.session_id)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# ABOUT — developer + contact info (used by mobile About screen)
+# ---------------------------------------------------------------------------
+
+@api.get("/about")
+async def about():
+    return {
+        "app": "cliclook",
+        "version": "1.4.0",
+        "tagline": "Valoriser l'innovation africaine",
+        "developer": {
+            "name": os.environ.get("DEVELOPER_NAME", "Crispin Cibangu"),
+            "email": "contact@cliclook.com",
+        },
+        "stripe_publishable_key": os.environ.get("STRIPE_PUBLISHABLE_KEY", ""),
+        "mobile_money_pubkeys_loaded": bool(
+            os.environ.get("MOBILE_MONEY_SANDBOX_PUBKEY")
+            and os.environ.get("MOBILE_MONEY_OPENAPI_PUBKEY")
+        ),
+        "revenue_split": {
+            "government": 0.10,
+            "telecom": 0.35,
+            "platform": 0.20,
+            "creator": 0.35,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
 # USER LANGUAGE
 # ---------------------------------------------------------------------------
 
@@ -1463,7 +1609,7 @@ async def meta_config():
         "credit_packages": CREDIT_PACKAGES,
         "credit_earn_rules": CREDIT_EARN,
         "credit_usd_rate": CREDIT_USD_RATE,
-        "supported_languages": ["fr", "en", "sw", "ln", "pt", "ar"],
+        "supported_languages": ["fr", "en", "sw", "ln", "lua", "pt", "ar"],
     }
 
 
@@ -1532,7 +1678,7 @@ DEMO_PROJECTS = [
 async def seed_accounts():
     accounts = [
         (os.environ["ADMIN_EMAIL"], os.environ["ADMIN_PASSWORD"], "Admin cliclook", "admin"),
-        (os.environ["CREATOR_EMAIL"], os.environ["CREATOR_PASSWORD"], "Mwamba Kabongo", "creator"),
+        (os.environ["CREATOR_EMAIL"], os.environ["CREATOR_PASSWORD"], "Cibangu Mwanza", "creator"),
         (os.environ["INVESTOR_EMAIL"], os.environ["INVESTOR_PASSWORD"], "Aïssa Mwilambwe", "investor"),
     ]
     creator_id = None
@@ -1576,13 +1722,13 @@ async def seed_accounts():
             # ensure password is in sync (idempotent)
             if not verify_password(pw, existing.get("password_hash", "")):
                 await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(pw)}})
-            # back-fill credit_balance / language for older seeds
-            updates = {}
+            # back-fill credit_balance / language for older seeds & enforce the
+            # canonical display name (so 'Mwamba Kabongo' becomes 'Cibangu Mwanza' etc.)
+            updates = {"name": name}
             if "credit_balance" not in existing:
                 bal = seeds_with_credits.get(role, 0)
                 updates["credit_balance"] = bal
                 if bal > 0:
-                    # emit ledger row for auditability
                     await db.credit_transactions.insert_one({
                         "id": f"ct_{uuid.uuid4().hex[:12]}",
                         "user_id": existing["id"],
@@ -1594,8 +1740,7 @@ async def seed_accounts():
                     })
             if "language" not in existing:
                 updates["language"] = "fr"
-            if updates:
-                await db.users.update_one({"email": email}, {"$set": updates})
+            await db.users.update_one({"email": email}, {"$set": updates})
             if role == "creator":
                 creator_id = existing["id"]
     return creator_id

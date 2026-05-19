@@ -7,13 +7,14 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { api } from "./api";
 
-export type LangKey = "fr" | "en" | "sw" | "ln" | "pt" | "ar";
+export type LangKey = "fr" | "en" | "sw" | "ln" | "pt" | "ar" | "lua";
 
 export const LANGUAGES: { key: LangKey; label: string; flag: string }[] = [
   { key: "fr", label: "Français", flag: "🇫🇷" },
   { key: "en", label: "English", flag: "🇬🇧" },
   { key: "sw", label: "Kiswahili", flag: "🇹🇿" },
   { key: "ln", label: "Lingála", flag: "🇨🇩" },
+  { key: "lua", label: "Tshiluba", flag: "🇨🇩" },
   { key: "pt", label: "Português", flag: "🇵🇹" },
   { key: "ar", label: "العربية", flag: "🇸🇦" },
 ];
