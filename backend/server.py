@@ -48,6 +48,9 @@ from finance import (
 from otp import (
     OTP_TTL_MINUTES, make_otp_record, verify_code as verify_otp_code, deliver_code,
 )
+from payments import (
+    PaymentGateway, get_gateway, SUPPORTED_PROVIDERS,
+)
 
 # ---------------------------------------------------------------------------
 # CONFIG
@@ -593,6 +596,13 @@ async def get_optional_user(request: Request) -> Optional[dict]:
         return await get_current_user(request)
     except HTTPException:
         return None
+
+
+async def _require_admin(user: dict = Depends(get_current_user)) -> dict:
+    """Returns the user if role == admin, else raises 403."""
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Accès admin requis")
+    return user
 
 
 # ---------------------------------------------------------------------------
@@ -1654,8 +1664,401 @@ async def stripe_webhook(request: Request):
 
 
 # ---------------------------------------------------------------------------
-# ABOUT — developer + contact info (used by mobile About screen)
+# PAYMENTS V2.1 — multi-gateway abstraction (Stripe + Mobile Money + Bank)
 # ---------------------------------------------------------------------------
+
+class UniversalCheckoutIn(BaseModel):
+    package_key: str
+    provider: str = "stripe"   # stripe | mobile_money | bank_transfer
+    carrier: Optional[str] = None   # orange | mpesa | airtel | vodacom | africell
+    msisdn: Optional[str] = None    # for mobile_money: +243...
+    origin_url: Optional[str] = None
+
+
+@api.get("/payments/providers")
+async def list_payment_providers():
+    """Public catalog of available payment providers, used by the front-end."""
+    return {"providers": SUPPORTED_PROVIDERS}
+
+
+@api.post("/payments/checkout/session")
+async def universal_checkout(payload: UniversalCheckoutIn, user: dict = Depends(get_current_user)):
+    pkg = next((p for p in CREDIT_PACKAGES if p["key"] == payload.package_key), None)
+    if not pkg:
+        raise HTTPException(404, "Package introuvable")
+    provider = (payload.provider or "stripe").lower()
+
+    metadata = {
+        "user_id": user["id"],
+        "package_key": pkg["key"],
+        "credits": str(pkg["credits"]),
+    }
+    if payload.origin_url:
+        origin = payload.origin_url.rstrip("/")
+        metadata["success_url"] = f"{origin}/credits?session_id={{CHECKOUT_SESSION_ID}}"
+        metadata["cancel_url"] = f"{origin}/credits?cancelled=1"
+    if payload.msisdn:
+        metadata["msisdn"] = payload.msisdn
+
+    # Validate Stripe configuration when needed
+    if provider == "stripe":
+        api_key = os.environ.get("STRIPE_API_KEY", "")
+        if not api_key or not api_key.startswith("sk_"):
+            raise HTTPException(503, "Stripe non configuré")
+
+    gateway = get_gateway(provider, carrier=payload.carrier)
+    try:
+        result = await gateway.create_session(float(pkg["price_usd"]), metadata)
+    except Exception as e:
+        raise HTTPException(503, f"Gateway {provider} indisponible: {e}")
+
+    await db.payment_transactions.insert_one({
+        "id": f"pt_{uuid.uuid4().hex[:12]}",
+        "user_id": user["id"],
+        "session_id": result["session_id"],
+        "provider": result["provider"],
+        "package_key": pkg["key"],
+        "amount_usd": float(pkg["price_usd"]),
+        "credits": int(pkg["credits"]),
+        "status": result.get("status", "pending"),
+        "payment_status": "unpaid",
+        "credits_granted": False,
+        "raw": result.get("raw", {}),
+        "carrier": payload.carrier,
+        "msisdn": payload.msisdn,
+        "created_at": datetime.now(timezone.utc),
+    })
+    return {
+        "session_id": result["session_id"],
+        "provider": result["provider"],
+        "redirect_url": result.get("redirect_url"),
+        "instructions": result.get("instructions"),
+        "amount_usd": result.get("amount_usd"),
+    }
+
+
+@api.get("/payments/checkout/status/{session_id}")
+async def universal_checkout_status(session_id: str, user: dict = Depends(get_current_user)):
+    txn = await db.payment_transactions.find_one(
+        {"session_id": session_id, "user_id": user["id"]},
+        {"_id": 0},
+    )
+    if not txn:
+        raise HTTPException(404, "Transaction introuvable")
+    provider = txn.get("provider", "stripe")
+    gateway = get_gateway(provider, carrier=txn.get("carrier"))
+    try:
+        status = await gateway.get_status(session_id)
+    except Exception as e:
+        raise HTTPException(503, f"Gateway {provider} indisponible: {e}")
+
+    # Grant credits on the first transition to "paid".
+    if status.get("payment_status") == "paid" and not txn.get("credits_granted"):
+        upd = await db.payment_transactions.update_one(
+            {"session_id": session_id, "credits_granted": False},
+            {"$set": {
+                "credits_granted": True,
+                "status": status.get("status", "complete"),
+                "payment_status": status.get("payment_status", "paid"),
+            }},
+        )
+        if upd.modified_count == 1:
+            await add_credits(user["id"], int(txn["credits"]), f"{provider}_purchase_{txn['package_key']}", session_id)
+            # log the FIFO credit batch (V3.x economy — see /api/wallet/batches)
+            await db.credit_batches.insert_one({
+                "id": f"cb_{uuid.uuid4().hex[:12]}",
+                "user_id": user["id"],
+                "credits_initial": int(txn["credits"]),
+                "credits_remaining": int(txn["credits"]),
+                "package_key": txn["package_key"],
+                "provider": provider,
+                "session_id": session_id,
+                "purchased_at": datetime.now(timezone.utc),
+            })
+            await push_notification(
+                user["id"], "credits_purchased",
+                "💳 Achat confirmé",
+                f"+{txn['credits']} CP via {provider}",
+                {"session_id": session_id, "provider": provider},
+            )
+    else:
+        await db.payment_transactions.update_one(
+            {"session_id": session_id},
+            {"$set": {"status": status.get("status"), "payment_status": status.get("payment_status")}},
+        )
+    return {
+        "session_id": session_id,
+        "provider": provider,
+        "payment_status": status.get("payment_status"),
+        "status": status.get("status"),
+        "credits_granted": (await db.payment_transactions.find_one(
+            {"session_id": session_id}, {"_id": 0, "credits_granted": 1}
+        )).get("credits_granted", False),
+        "instructions": txn.get("raw", {}).get("instructions"),
+    }
+
+
+# ---------------------------------------------------------------------------
+# INVESTOR PORTFOLIO — donations history + projected ROI per project
+# ---------------------------------------------------------------------------
+
+@api.get("/investor/portfolio")
+async def investor_portfolio(user: dict = Depends(get_current_user)):
+    """Returns the calling user's total contributions and projected ROI.
+
+    ROI projection (simple model): from each project's revenue ledger, the
+    `investor_pool` share (4%) is proportionally redistributed to backers
+    based on each backer's % of the project's raised amount. This is a
+    "moral" ROI — actual cash-out requires KYC and the premium activation
+    period (>6 months post-launch + 1 month user trial).
+    """
+    cur = db.donations.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).limit(200)
+    my_donations = await cur.to_list(200)
+    total_contributed = round(sum(float(d.get("amount", 0)) for d in my_donations), 2)
+
+    # group by project
+    by_project: dict = {}
+    for d in my_donations:
+        pid = d.get("project_id")
+        if not pid:
+            continue
+        by_project.setdefault(pid, []).append(d)
+
+    portfolio = []
+    total_roi = 0.0
+    for pid, dons in by_project.items():
+        p = await db.projects.find_one({"id": pid}, {"_id": 0})
+        if not p:
+            continue
+        my_share = sum(float(d.get("amount", 0)) for d in dons)
+        raised = max(float(p.get("raised_amount", 0)), 0.01)
+        # investor pool from the 11-part split
+        investor_pool_total = raised * REVENUE_SPLIT_11["investor_pool"]
+        my_roi = (my_share / raised) * investor_pool_total
+        total_roi += my_roi
+        portfolio.append({
+            "project_id": pid,
+            "project_title": p.get("title"),
+            "project_cover": p.get("cover_image"),
+            "my_contribution": round(my_share, 2),
+            "project_raised": round(raised, 2),
+            "project_objective": float(p.get("objective_amount", 0)),
+            "my_share_pct": round((my_share / raised) * 100, 2),
+            "projected_roi_usd": round(my_roi, 4),
+            "donations_count": len(dons),
+            "last_donation_at": max((d.get("created_at") for d in dons), default=None),
+        })
+
+    portfolio.sort(key=lambda r: r["my_contribution"], reverse=True)
+    return {
+        "total_contributed_usd": total_contributed,
+        "total_projected_roi_usd": round(total_roi, 4),
+        "projects_supported": len(portfolio),
+        "donations_count": len(my_donations),
+        "portfolio": portfolio,
+        "premium_active": is_premium_period_active(),
+        "note": (
+            "ROI projeté basé sur ta part dans le pool investisseurs (4% par projet). "
+            "Cash-out réel après activation premium et KYC."
+        ),
+    }
+
+
+# ---------------------------------------------------------------------------
+# CREATOR FINANCIALS — per-project breakdown (creator-only)
+# ---------------------------------------------------------------------------
+
+@api.get("/projects/{project_id}/financials")
+async def project_financials(project_id: str, user: dict = Depends(get_current_user)):
+    p = await db.projects.find_one({"id": project_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+    if p["creator_id"] != user["id"] and user.get("role") != "admin":
+        raise HTTPException(403, "Réservé au créateur du projet")
+
+    # Aggregate revenue_ledger for this project
+    pipeline = [
+        {"$match": {"project_id": project_id}},
+        {"$group": {
+            "_id": None,
+            "total_usd": {"$sum": "$amount_usd"},
+            "count": {"$sum": 1},
+            "creator_share": {"$sum": "$splits.creator"},
+            "platform_share": {"$sum": "$splits.platform"},
+            "telecom_share": {"$sum": "$splits.telecom"},
+            "government_share": {"$sum": "$splits.government"},
+            "maintenance_share": {"$sum": "$splits.maintenance"},
+            "developer_share": {"$sum": "$splits.developer"},
+            "community_pool_share": {"$sum": "$splits.community_pool"},
+            "investor_pool_share": {"$sum": "$splits.investor_pool"},
+            "ambassador_share": {"$sum": "$splits.ambassador"},
+            "ai_moderation_share": {"$sum": "$splits.ai_moderation"},
+            "reserve_share": {"$sum": "$splits.reserve"},
+        }},
+    ]
+    agg = await db.revenue_ledger.aggregate(pipeline).to_list(1)
+    summary = agg[0] if agg else {}
+    summary.pop("_id", None)
+    for k, v in list(summary.items()):
+        if isinstance(v, (int, float)):
+            summary[k] = round(float(v), 4)
+
+    # Recent ledger entries
+    recent_cur = db.revenue_ledger.find({"project_id": project_id}, {"_id": 0}).sort("created_at", -1).limit(20)
+    recent = await recent_cur.to_list(20)
+
+    # Top backers
+    backers_pipeline = [
+        {"$match": {"project_id": project_id}},
+        {"$group": {"_id": "$user_id", "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
+        {"$sort": {"total": -1}},
+        {"$limit": 10},
+    ]
+    backers = await db.donations.aggregate(backers_pipeline).to_list(10)
+    backer_ids = [b["_id"] for b in backers]
+    user_map = {}
+    if backer_ids:
+        async for u in db.users.find({"id": {"$in": backer_ids}}, {"_id": 0, "id": 1, "name": 1, "picture": 1, "country": 1}):
+            user_map[u["id"]] = u
+    top_backers = [
+        {
+            "user_id": b["_id"],
+            "name": (user_map.get(b["_id"]) or {}).get("name", "Anonyme"),
+            "picture": (user_map.get(b["_id"]) or {}).get("picture"),
+            "country": (user_map.get(b["_id"]) or {}).get("country"),
+            "total_usd": round(float(b["total"]), 2),
+            "donations_count": int(b["count"]),
+        }
+        for b in backers
+    ]
+
+    return {
+        "project_id": project_id,
+        "title": p.get("title"),
+        "objective_amount": float(p.get("objective_amount", 0)),
+        "raised_amount": float(p.get("raised_amount", 0)),
+        "progress_pct": round(
+            (float(p.get("raised_amount", 0)) / max(float(p.get("objective_amount", 1)), 1)) * 100, 1
+        ),
+        "summary": summary,
+        "splits_pct": REVENUE_SPLIT_11,
+        "recent_entries": recent,
+        "top_backers": top_backers,
+    }
+
+
+# ---------------------------------------------------------------------------
+# DEVELOPER + MAINTENANCE BALANCES (admin-only) — pools to be paid out
+# ---------------------------------------------------------------------------
+
+async def _pool_balance(field: str) -> float:
+    agg = await db.revenue_ledger.aggregate([
+        {"$group": {"_id": None, "total": {"$sum": f"$splits.{field}"}}}
+    ]).to_list(1)
+    return round(float(agg[0]["total"]) if agg else 0.0, 4)
+
+
+@api.get("/admin/balances")
+async def admin_balances(admin: dict = Depends(_require_admin)):
+    dev_total = await _pool_balance("developer")
+    maint_total = await _pool_balance("maintenance")
+    plat_total = await _pool_balance("platform")
+    gov_total = await _pool_balance("government")
+    telecom_total = await _pool_balance("telecom")
+
+    dev_paid_agg = await db.developer_payouts.aggregate([
+        {"$group": {"_id": None, "total": {"$sum": "$amount_usd"}}}
+    ]).to_list(1)
+    dev_paid = round(float(dev_paid_agg[0]["total"]) if dev_paid_agg else 0.0, 4)
+
+    maint_paid_agg = await db.infra_auto_payments.aggregate([
+        {"$group": {"_id": None, "total": {"$sum": "$amount_usd"}}}
+    ]).to_list(1)
+    maint_paid = round(float(maint_paid_agg[0]["total"]) if maint_paid_agg else 0.0, 4)
+
+    return {
+        "developer_pool":  {"earned": dev_total,   "paid_out": dev_paid,   "available": round(dev_total - dev_paid, 4)},
+        "maintenance_pool":{"earned": maint_total, "paid_out": maint_paid, "available": round(maint_total - maint_paid, 4)},
+        "platform_pool":    {"earned": plat_total},
+        "government_pool":  {"earned": gov_total},
+        "telecom_pool":     {"earned": telecom_total},
+    }
+
+
+class PayoutIn(BaseModel):
+    amount_usd: float
+    destination: Optional[str] = None    # e.g. "stripe_connect:acct_xxx" or "bcdc"
+    note: Optional[str] = None
+
+
+@api.post("/admin/dev/payout")
+async def admin_dev_payout(payload: PayoutIn, admin: dict = Depends(_require_admin)):
+    """Records a developer payout intent. In production this would trigger a
+    real Stripe Connect transfer or wire to BCDC; in preview we just log it
+    so the financial ledger stays consistent."""
+    dev_total = await _pool_balance("developer")
+    dev_paid_agg = await db.developer_payouts.aggregate([
+        {"$group": {"_id": None, "total": {"$sum": "$amount_usd"}}}
+    ]).to_list(1)
+    dev_paid = float(dev_paid_agg[0]["total"]) if dev_paid_agg else 0.0
+    available = round(dev_total - dev_paid, 4)
+    if payload.amount_usd <= 0 or payload.amount_usd > available + 1e-6:
+        raise HTTPException(400, f"Montant invalide. Solde dispo: ${available:.2f}")
+    doc = {
+        "id": f"dp_{uuid.uuid4().hex[:12]}",
+        "amount_usd": round(float(payload.amount_usd), 4),
+        "destination": payload.destination or "stripe_connect:configured",
+        "note": payload.note or "",
+        "status": "pending_real_payout",   # MOCKED in preview
+        "created_at": datetime.now(timezone.utc),
+        "created_by": admin["id"],
+    }
+    await db.developer_payouts.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+@api.post("/admin/infra/auto-pay")
+async def admin_infra_auto_pay(payload: PayoutIn, admin: dict = Depends(_require_admin)):
+    """Records an infrastructure auto-payment drawn from the 7% maintenance pool."""
+    maint_total = await _pool_balance("maintenance")
+    paid_agg = await db.infra_auto_payments.aggregate([
+        {"$group": {"_id": None, "total": {"$sum": "$amount_usd"}}}
+    ]).to_list(1)
+    paid = float(paid_agg[0]["total"]) if paid_agg else 0.0
+    available = round(maint_total - paid, 4)
+    if payload.amount_usd <= 0 or payload.amount_usd > available + 1e-6:
+        raise HTTPException(400, f"Montant invalide. Solde dispo: ${available:.2f}")
+    doc = {
+        "id": f"ip_{uuid.uuid4().hex[:12]}",
+        "amount_usd": round(float(payload.amount_usd), 4),
+        "provider": payload.destination or "EMERGENT_STORAGE",
+        "note": payload.note or "",
+        "status": "pending_real_payment",  # MOCKED in preview
+        "created_at": datetime.now(timezone.utc),
+        "created_by": admin["id"],
+    }
+    await db.infra_auto_payments.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+
+# ---------------------------------------------------------------------------
+# WALLET BATCHES — FIFO consumption (debug/info)
+# ---------------------------------------------------------------------------
+
+@api.get("/wallet/batches")
+async def wallet_batches(user: dict = Depends(get_current_user)):
+    cur = db.credit_batches.find(
+        {"user_id": user["id"], "credits_remaining": {"$gt": 0}},
+        {"_id": 0},
+    ).sort("purchased_at", 1)
+    items = await cur.to_list(50)
+    total = sum(int(b.get("credits_remaining", 0)) for b in items)
+    return {"batches": items, "total_remaining": total}
+
+
+
 
 @api.get("/about")
 async def about():
@@ -1974,12 +2377,6 @@ async def feature_gate_status(feature: str, user: dict = Depends(get_current_use
 # ADMIN DASHBOARD — restricted to role=admin
 # ---------------------------------------------------------------------------
 
-async def _require_admin(user: dict = Depends(get_current_user)) -> dict:
-    if user.get("role") != "admin":
-        raise HTTPException(403, "Accès admin requis")
-    return user
-
-
 @api.get("/admin/stats")
 async def admin_stats(admin: dict = Depends(_require_admin)):
     users_count = await db.users.count_documents({})
@@ -2259,6 +2656,10 @@ async def startup():
     await db.invitations.create_index("from_user_id")
     await db.revenue_ledger.create_index("project_id")
     await db.revenue_ledger.create_index("created_at")
+    # V2.1 finance ledger collections
+    await db.credit_batches.create_index([("user_id", 1), ("purchased_at", 1)])
+    await db.developer_payouts.create_index("created_at")
+    await db.infra_auto_payments.create_index("created_at")
 
     creator_id = await seed_accounts()
     await seed_projects(creator_id)

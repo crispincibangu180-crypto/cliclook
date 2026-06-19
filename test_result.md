@@ -357,6 +357,50 @@ agent_communication:
         6. GET /api/projects/{id} avec viewer ≠ creator → raised_amount doit être null
         7. POST /api/messages + GET /api/messages/inbox
         8. POST /api/invitations + respond
+
+    - agent: "main"
+      message: |
+        ## V2.1 — Architecture financière complète (continuation V3.4 doc)
+
+        Implémenté:
+        * Multi-gateway: Stripe (live) + Mobile Money (MOCKED) + Bank Transfer (MOCKED)
+          - GET /api/payments/providers
+          - POST /api/payments/checkout/session
+          - GET /api/payments/checkout/status/{session_id}
+        * Investor portfolio: /api/investor/portfolio
+          - total contribué + ROI projeté (4% pool)
+          - liste projets avec my_share_pct et projected_roi_usd
+        * Creator financials: /api/projects/{id}/financials
+          - aggregation revenue_ledger par projet
+          - 11 parts ventilées avec montants USD
+          - top 10 backers (avec country code)
+          - réservé créateur + admin
+        * Admin balances: /api/admin/balances
+          - developer_pool {earned, paid_out, available}
+          - maintenance_pool {earned, paid_out, available}
+          - platform/government/telecom totals
+        * Developer payout: POST /api/admin/dev/payout (MOCKED status pending_real_payout)
+        * Infra auto-pay: POST /api/admin/infra/auto-pay (MOCKED status pending_real_payment)
+        * FIFO credit batches: GET /api/wallet/batches
+          - chaque achat crée un batch
+          - sorted by purchased_at ASC pour consommation FIFO
+
+        Pages frontend nouvelles:
+        * /investor — Portefeuille investisseur (hero KPIs + projets)
+        * /project/{id}/financials — Dashboard finances créateur (11 parts + top backers)
+        * Bouton "Voir mes finances" sur project detail (créateur uniquement)
+        * Lien "Mon portefeuille investisseur" dans profile
+
+        Bugfix critical:
+        * api.ts: removed `auth: false` from /projects/feed, /projects/discover, /projects/{id},
+          /users/{id}/projects so backend can resolve viewer identity via get_optional_user.
+          Cela permet à `is_owner` et `raised_amount` (visible) de bien fonctionner.
+
+        Tous endpoints testés via curl. Frontend vérifié via screenshots:
+        * Investor portfolio: $49 total, $1.96 ROI, 1 projet, 16 contributions
+        * Project financials: $2.50 revenus, ta part créateur $0.88 (35%), 11 parts ventilées,
+          top backers Aïssa Mwilambwe ($49) + Cibangu Mwanza ($21.50)
+        * Project detail (owner view): "$4271 / $8000" raised affiché + bouton "Voir mes finances"
     - agent: "testing"
       message: |
         Backend V2 tests run via /app/backend_test.py — 32/33 assertions PASS.

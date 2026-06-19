@@ -149,6 +149,19 @@ export default function ProjectDetail() {
                 <Stat label="Vues" value={project.views.toString()} />
                 <Stat label="Abonnés" value={project.subscribers.toString()} />
               </View>
+
+              {/* Creator-only financial dashboard link */}
+              {project.is_owner && (
+                <TouchableOpacity
+                  testID="goto-financials"
+                  style={styles.financialsBtn}
+                  onPress={() => router.push(`/project/${project.id}/financials`)}
+                  activeOpacity={0.85}
+                >
+                  <DollarSign color={COLORS.primary} size={16} />
+                  <Text style={styles.financialsText}>Voir mes finances</Text>
+                </TouchableOpacity>
+              )}
             </View>
 
             {/* Tier ladder */}
@@ -472,4 +485,7 @@ const styles = StyleSheet.create({
   shareDot: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   shareDotText: { fontFamily: FONT.bold, color: "#fff", fontSize: 10 },
   shareLabel: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 12 },
+
+  financialsBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: SPACING.md, paddingVertical: 10, borderRadius: RADIUS.pill, borderWidth: 1, borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
+  financialsText: { fontFamily: FONT.bold, color: COLORS.primary, fontSize: 12 },
 });

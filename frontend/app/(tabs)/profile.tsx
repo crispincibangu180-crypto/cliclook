@@ -243,6 +243,20 @@ export default function Profile() {
           </TouchableOpacity>
         </View>
 
+        {/* Investor portfolio (visible for all users since anyone can be an investor) */}
+        <View style={styles.linksRow}>
+          <TouchableOpacity testID="profile-investor" style={[styles.linkCard, { flexBasis: "100%" }]} onPress={() => router.push("/investor")} activeOpacity={0.85}>
+            <View style={[styles.linkIcon, { backgroundColor: "rgba(230,168,65,0.15)" }]}>
+              <TrendingUp color="#E6A841" size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.linkTitle}>Mon portefeuille investisseur</Text>
+              <Text style={styles.linkSub}>Dons + ROI projeté (pool 4%)</Text>
+            </View>
+            <ChevronRight color={COLORS.textTertiary} size={18} />
+          </TouchableOpacity>
+        </View>
+
         {/* Admin dashboard link (admin role only) */}
         {user.role === "admin" && (
           <View style={styles.linksRow}>

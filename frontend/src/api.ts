@@ -111,17 +111,30 @@ export const api = {
   // admin
   adminStats: () => request("/admin/stats"),
   adminUsers: () => request("/admin/users"),
+  adminBalances: () => request("/admin/balances"),
+  adminDevPayout: (body: { amount_usd: number; destination?: string; note?: string }) =>
+    request("/admin/dev/payout", { method: "POST", body }),
+  adminInfraAutoPay: (body: { amount_usd: number; destination?: string; note?: string }) =>
+    request("/admin/infra/auto-pay", { method: "POST", body }),
 
-  // projects
+  // V2.1 finance
+  paymentProviders: () => request("/payments/providers", { auth: false }),
+  universalCheckout: (body: { package_key: string; provider: string; carrier?: string; msisdn?: string; origin_url?: string }) =>
+    request("/payments/checkout/session", { method: "POST", body }),
+  universalCheckoutStatus: (session_id: string) =>
+    request(`/payments/checkout/status/${session_id}`),
+  investorPortfolio: () => request("/investor/portfolio"),
+  projectFinancials: (project_id: string) => request(`/projects/${project_id}/financials`),
+  walletBatches: () => request("/wallet/batches"),
+
+  // projects (auth optional — backend uses get_optional_user to expose owner-only data)
   feed: (domain?: string) =>
-    request(`/projects/feed${domain && domain !== "Tous" ? `?domain=${encodeURIComponent(domain)}` : ""}`, {
-      auth: false,
-    }),
-  discover: () => request("/projects/discover", { auth: false }),
-  getProject: (id: string) => request(`/projects/${id}`, { auth: false }),
+    request(`/projects/feed${domain && domain !== "Tous" ? `?domain=${encodeURIComponent(domain)}` : ""}`),
+  discover: () => request("/projects/discover"),
+  getProject: (id: string) => request(`/projects/${id}`),
   createProject: (body: any) => request("/projects", { method: "POST", body }),
   projectComments: (id: string) => request(`/projects/${id}/comments`, { auth: false }),
-  userProjects: (userId: string) => request(`/users/${userId}/projects`, { auth: false }),
+  userProjects: (userId: string) => request(`/users/${userId}/projects`),
 
   // interactions
   interact: (body: { project_id: string; type: string; text?: string }) =>
