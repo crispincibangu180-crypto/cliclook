@@ -70,7 +70,7 @@ export const api = {
   clearToken,
 
   // auth
-  register: (body: { email: string; password: string; name: string; role?: string }) =>
+  register: (body: { email: string; password: string; name: string; role?: string; country?: string; referrer_id?: string }) =>
     request("/auth/register", { method: "POST", body, auth: false }),
   login: (body: { email: string; password: string }) =>
     request("/auth/login", { method: "POST", body, auth: false }),
@@ -78,6 +78,39 @@ export const api = {
   logout: () => request("/auth/logout", { method: "POST" }),
   googleSession: (session_id: string) =>
     request("/auth/google/session", { method: "POST", body: { session_id }, auth: false }),
+
+  // OTP (email)
+  otpSend: (email: string) =>
+    request("/auth/otp/send", { method: "POST", body: { email }, auth: false }),
+  otpVerify: (email: string, code: string) =>
+    request("/auth/otp/verify", { method: "POST", body: { email, code }, auth: false }),
+
+  // user profile (V2)
+  updateMe: (body: { name?: string; bio?: string; picture?: string; country?: string }) =>
+    request("/users/me", { method: "PATCH", body }),
+  deleteMe: () => request("/users/me", { method: "DELETE" }),
+  countries: () => request("/meta/countries", { auth: false }),
+
+  // messages
+  sendMessage: (to_user_id: string, text: string) =>
+    request("/messages", { method: "POST", body: { to_user_id, text } }),
+  inbox: () => request("/messages/inbox"),
+  thread: (peer_id: string) => request(`/messages/with/${peer_id}`),
+
+  // invitations
+  sendInvite: (body: { to_user_id: string; project_id?: string; note?: string }) =>
+    request("/invitations", { method: "POST", body }),
+  respondInvite: (inv_id: string, decision: "accepted" | "refused") =>
+    request(`/invitations/${inv_id}/respond?decision=${decision}`, { method: "POST" }),
+  myInvitations: () => request("/invitations/me"),
+
+  // feature gate
+  featureGate: (feature: string) =>
+    request(`/feature/gate?feature=${encodeURIComponent(feature)}`),
+
+  // admin
+  adminStats: () => request("/admin/stats"),
+  adminUsers: () => request("/admin/users"),
 
   // projects
   feed: (domain?: string) =>

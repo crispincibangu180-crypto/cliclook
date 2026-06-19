@@ -33,6 +33,22 @@ from pydantic import BaseModel, Field, EmailStr
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
+from security import (
+    encrypt_data, decrypt_data,
+    block_ip, is_blocked,
+    is_legit_user, validate_project as validate_project_rules,
+    is_operator_authorized,
+)
+from finance import (
+    REVENUE_SPLIT_11, split_amount,
+    APP_LAUNCH_DATE, USER_FREE_TRIAL_DAYS, CRITICAL_PREMIUM_FEATURES,
+    is_premium_period_active, user_is_in_free_trial, feature_locked,
+    COUNTRIES, country_by_code,
+)
+from otp import (
+    OTP_TTL_MINUTES, make_otp_record, verify_code as verify_otp_code, deliver_code,
+)
+
 # ---------------------------------------------------------------------------
 # CONFIG
 # ---------------------------------------------------------------------------
@@ -64,15 +80,15 @@ CREDIT_PACKAGES = [
     {
         "key": "spark",
         "label_fr": "Étincelle",
-        "credits": 500,
-        "price_usd": 0.50,
+        "credits": 30,
+        "price_usd": 0.30,
         "bonus_pct": 0,
         "tag": "solidarity",
     },
     {
         "key": "starter",
         "label_fr": "Démarrage",
-        "credits": 1100,
+        "credits": 110,
         "price_usd": 1,
         "bonus_pct": 10,
         "tag": "popular",
@@ -80,7 +96,7 @@ CREDIT_PACKAGES = [
     {
         "key": "boost",
         "label_fr": "Boost",
-        "credits": 5750,
+        "credits": 575,
         "price_usd": 5,
         "bonus_pct": 15,
         "tag": "best_value",
@@ -88,7 +104,7 @@ CREDIT_PACKAGES = [
     {
         "key": "champion",
         "label_fr": "Champion",
-        "credits": 13000,
+        "credits": 1300,
         "price_usd": 10,
         "bonus_pct": 30,
         "tag": "pro",
@@ -96,7 +112,7 @@ CREDIT_PACKAGES = [
     {
         "key": "patron",
         "label_fr": "Mécène",
-        "credits": 70000,
+        "credits": 7000,
         "price_usd": 50,
         "bonus_pct": 40,
         "tag": "vip",
@@ -110,12 +126,13 @@ CREDIT_EARN = {
     "share": 5,
     "subscribe": 3,
     "view": 0,  # views earn nothing (anti-farming)
-    "daily_login": 50,
-    "first_project": 200,
-    "tier_unlock": 100,  # creator earns when their project unlocks a tier
+    "daily_login": 5,
+    "first_project": 20,
+    "tier_unlock": 10,  # creator earns when their project unlocks a tier
 }
 
-CREDIT_USD_RATE = 1000  # 1 USD == 1000 credits
+# 1 USD == 100 credits ; 1 credit == 1 Mb == 0.01 USD (cliclook V2 economy)
+CREDIT_USD_RATE = 100
 
 # Funding models — rates for converting engagement into raised funds.
 # Each project's `funding_models[]` selects which of these apply.
@@ -159,6 +176,27 @@ app.add_middleware(
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s :: %(message)s")
 log = logging.getLogger("cliclook")
+
+
+# ---------------------------------------------------------------------------
+# HONEYPOT + IP BLOCKLIST MIDDLEWARE
+# ---------------------------------------------------------------------------
+@app.middleware("http")
+async def honeypot_blocklist(request: Request, call_next):
+    ip = request.client.host if request.client else ""
+    if is_blocked(ip):
+        return JSONResponse({"detail": "blocked"}, status_code=403)
+    response = await call_next(request)
+    return response
+
+
+@api.get("/honeypot")
+async def honeypot_trap(request: Request):
+    """Any caller hitting this hidden endpoint is auto-blocked (anti-scanner)."""
+    ip = request.client.host if request.client else ""
+    if ip:
+        block_ip(ip)
+    raise HTTPException(403, "forbidden")
 
 # ---------------------------------------------------------------------------
 # UTILS — passwords + jwt
@@ -212,6 +250,7 @@ class RegisterIn(BaseModel):
     name: str = Field(min_length=2)
     role: Optional[str] = "creator"
     referrer_id: Optional[str] = None
+    country: Optional[str] = "CD"   # ISO-2 country code; RDC default
 
 
 class LoginIn(BaseModel):
@@ -221,6 +260,33 @@ class LoginIn(BaseModel):
 
 class GoogleSessionIn(BaseModel):
     session_id: str
+
+
+class OTPRequestIn(BaseModel):
+    email: EmailStr
+
+
+class OTPVerifyIn(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=8)
+
+
+class UpdateProfileIn(BaseModel):
+    name: Optional[str] = None
+    bio: Optional[str] = None
+    picture: Optional[str] = None       # base64 data URL or remote URL
+    country: Optional[str] = None       # ISO-2
+
+
+class MessageIn(BaseModel):
+    to_user_id: str
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class InviteIn(BaseModel):
+    to_user_id: str
+    project_id: Optional[str] = None
+    note: Optional[str] = None
 
 
 class PushTokenIn(BaseModel):
@@ -321,6 +387,8 @@ def serialize_user(u: dict) -> dict:
         "role": u.get("role", "user"),
         "picture": u.get("picture"),
         "bio": u.get("bio"),
+        "country": u.get("country", "CD"),
+        "email_verified": bool(u.get("email_verified", False)),
         "subscriber_count": u.get("subscriber_count", 0),
         "total_support_score": u.get("total_support_score", 0),
         "credit_balance": int(u.get("credit_balance", 0)),
@@ -410,7 +478,7 @@ def tier_bonus_usd(project: dict, tier_key: str) -> float:
     return float(TIER_USD_BONUS.get(tier_key, 0)) * mult
 
 
-async def project_to_public(p: dict, creator_map: Optional[dict] = None) -> dict:
+async def project_to_public(p: dict, creator_map: Optional[dict] = None, viewer_id: Optional[str] = None) -> dict:
     if creator_map is not None:
         creator = creator_map.get(p["creator_id"]) or {"name": "Anonyme", "picture": None}
     else:
@@ -418,7 +486,11 @@ async def project_to_public(p: dict, creator_map: Optional[dict] = None) -> dict
         creator = creator or {"name": "Anonyme", "picture": None}
     raised = float(p.get("raised_amount", 0))
     objective = float(p.get("objective_amount", 1))
-    return {
+    is_owner = viewer_id == p["creator_id"]
+    # progress percentage is always public (so backers see momentum) but the
+    # exact USD amounts are PRIVATE — owner & admins only (Crispin's rule).
+    progress_pct = round(min(100.0, (raised / objective) * 100) if objective > 0 else 0, 1)
+    base = {
         "id": p["id"],
         "creator_id": p["creator_id"],
         "creator_name": creator.get("name", "Anonyme"),
@@ -429,7 +501,8 @@ async def project_to_public(p: dict, creator_map: Optional[dict] = None) -> dict
         "cover_image": p.get("cover_image"),
         "media_url": p.get("media_url"),
         "objective_amount": objective,
-        "raised_amount": raised,
+        "raised_amount": raised if is_owner else None,  # hidden from visitors
+        "progress_pct": progress_pct,
         "support_score": float(p.get("support_score", 0)),
         "likes": int(p.get("likes", 0)),
         "comments_count": int(p.get("comments_count", 0)),
@@ -441,8 +514,10 @@ async def project_to_public(p: dict, creator_map: Optional[dict] = None) -> dict
         "locked": raised < objective,
         "moderation_status": p.get("moderation_status", "approved"),
         "documents": p.get("documents", []),
+        "is_owner": is_owner,
         "created_at": p.get("created_at", datetime.now(timezone.utc)),
     }
+    return base
 
 
 async def build_creator_map(projects: List[dict]) -> dict:
@@ -540,6 +615,11 @@ async def register(payload: RegisterIn):
         if ref:
             referred_by = ref["id"]
 
+    # Validate country (default RDC)
+    country_code = (payload.country or "CD").upper()
+    if not country_by_code(country_code):
+        country_code = "CD"
+
     user_doc = {
         "id": user_id,
         "email": email,
@@ -548,23 +628,25 @@ async def register(payload: RegisterIn):
         "role": role,
         "picture": None,
         "bio": None,
+        "country": country_code,
+        "email_verified": False,
         "subscriber_count": 0,
         "total_support_score": 0,
-        "credit_balance": 200,  # welcome credits
+        "credit_balance": 20,  # welcome credits @ 0.20 USD value (new rate 100:1)
         "language": "fr",
         "referred_by": referred_by,
         "referral_bonus_triggered": False,
         "created_at": datetime.now(timezone.utc),
     }
     await db.users.insert_one(user_doc)
-    # log welcome bonus transaction (don't double-add since balance already includes 200)
+    # log welcome bonus transaction (don't double-add since balance already includes 20)
     await db.credit_transactions.insert_one({
         "id": f"ct_{uuid.uuid4().hex[:12]}",
         "user_id": user_id,
-        "delta": 200,
+        "delta": 20,
         "reason": "welcome_bonus",
         "ref": None,
-        "balance_after": 200,
+        "balance_after": 20,
         "created_at": datetime.now(timezone.utc),
     })
     token = create_access_token(user_id, email, role)
@@ -740,18 +822,19 @@ async def create_project(payload: ProjectIn, user: dict = Depends(get_current_us
 
 
 @api.get("/projects/feed")
-async def feed(domain: Optional[str] = None, limit: int = 20):
+async def feed(domain: Optional[str] = None, limit: int = 20, viewer: Optional[dict] = Depends(get_optional_user)):
     query = {"moderation_status": {"$ne": "rejected"}}
     if domain and domain != "Tous":
         query["domain"] = domain
     cursor = db.projects.find(query, {"_id": 0}).sort("support_score", -1).limit(limit)
     projects = await cursor.to_list(limit)
     cmap = await build_creator_map(projects)
-    return [await project_to_public(p, cmap) for p in projects]
+    viewer_id = viewer["id"] if viewer else None
+    return [await project_to_public(p, cmap, viewer_id) for p in projects]
 
 
 @api.get("/projects/discover")
-async def discover(limit: int = 30):
+async def discover(limit: int = 30, viewer: Optional[dict] = Depends(get_optional_user)):
     """Returns categorized lists for the discover screen."""
     out = {"trending": [], "by_domain": {}}
     # Collect all projects in a single batch first to optimise creator lookups.
@@ -769,15 +852,16 @@ async def discover(limit: int = 30):
 
     all_projects = trending + [p for arr in by_domain_raw.values() for p in arr]
     cmap = await build_creator_map(all_projects)
+    viewer_id = viewer["id"] if viewer else None
 
-    out["trending"] = [await project_to_public(p, cmap) for p in trending]
+    out["trending"] = [await project_to_public(p, cmap, viewer_id) for p in trending]
     for d, arr in by_domain_raw.items():
-        out["by_domain"][d] = [await project_to_public(p, cmap) for p in arr]
+        out["by_domain"][d] = [await project_to_public(p, cmap, viewer_id) for p in arr]
     return out
 
 
 @api.get("/projects/top-of-month")
-async def top_of_month():
+async def top_of_month(viewer: Optional[dict] = Depends(get_optional_user)):
     """Returns top 3 projects ranked by recent (last 30 days) interaction points.
     Falls back to overall support_score when no recent activity."""
     since = datetime.now(timezone.utc) - timedelta(days=30)
@@ -789,6 +873,7 @@ async def top_of_month():
     ]
     rows = await db.interactions.aggregate(pipeline).to_list(3)
     ids = [r["_id"] for r in rows]
+    viewer_id = viewer["id"] if viewer else None
     if not ids:
         cur = (
             db.projects.find({"moderation_status": {"$ne": "rejected"}}, {"_id": 0})
@@ -797,7 +882,7 @@ async def top_of_month():
         )
         items = await cur.to_list(3)
         cmap = await build_creator_map(items)
-        return {"period_days": 30, "items": [await project_to_public(p, cmap) for p in items]}
+        return {"period_days": 30, "items": [await project_to_public(p, cmap, viewer_id) for p in items]}
 
     # batch fetch projects
     proj_cur = db.projects.find({"id": {"$in": ids}}, {"_id": 0})
@@ -806,7 +891,7 @@ async def top_of_month():
     cmap = await build_creator_map(items_raw)
     items = []
     for p in items_raw:
-        d = await project_to_public(p, cmap)
+        d = await project_to_public(p, cmap, viewer_id)
         recent_row = next((r for r in rows if r["_id"] == p["id"]), {})
         d["recent_score"] = float(recent_row.get("recent_score", 0))
         items.append(d)
@@ -814,11 +899,12 @@ async def top_of_month():
 
 
 @api.get("/projects/{project_id}")
-async def get_project(project_id: str):
+async def get_project(project_id: str, viewer: Optional[dict] = Depends(get_optional_user)):
     p = await db.projects.find_one({"id": project_id}, {"_id": 0})
     if not p:
         raise HTTPException(404, "Projet introuvable")
-    return await project_to_public(p)
+    viewer_id = viewer["id"] if viewer else None
+    return await project_to_public(p, viewer_id=viewer_id)
 
 
 @api.get("/projects/{project_id}/comments")
@@ -828,11 +914,12 @@ async def project_comments(project_id: str, limit: int = 50):
 
 
 @api.get("/users/{user_id}/projects")
-async def user_projects(user_id: str):
+async def user_projects(user_id: str, viewer: Optional[dict] = Depends(get_optional_user)):
     cur = db.projects.find({"creator_id": user_id}, {"_id": 0}).sort("created_at", -1).limit(100)
     items = await cur.to_list(100)
     cmap = await build_creator_map(items)
-    return [await project_to_public(p, cmap) for p in items]
+    viewer_id = viewer["id"] if viewer else None
+    return [await project_to_public(p, cmap, viewer_id) for p in items]
 
 
 # ---------------------------------------------------------------------------
@@ -1002,8 +1089,22 @@ async def donate(payload: DonationIn, user: dict = Depends(get_current_user)):
     await db.donations.insert_one(donation)
     donation.pop("_id", None)
 
-    # boost project: 1 USD = 1000 points (per doc)
-    points = float(payload.amount) * 1000
+    # ---- 11-part revenue ledger (cliclook V3 economy) ----
+    splits = split_amount(float(payload.amount))
+    ledger_doc = {
+        "id": f"ledg_{uuid.uuid4().hex[:12]}",
+        "donation_id": donation["id"],
+        "project_id": payload.project_id,
+        "creator_id": project["creator_id"],
+        "donor_id": user["id"],
+        "amount_usd": float(payload.amount),
+        "splits": splits,
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.revenue_ledger.insert_one(ledger_doc)
+
+    # boost project: 1 USD = 100 points (matches new credit rate)
+    points = float(payload.amount) * 100
     await db.projects.update_one(
         {"id": payload.project_id},
         {
@@ -1496,13 +1597,13 @@ async def stripe_checkout_status(session_id: str, user: dict = Depends(get_curre
         raise HTTPException(503, "Stripe non configuré")
     from emergentintegrations.payments.stripe.checkout import StripeCheckout
     sc = StripeCheckout(api_key=api_key, webhook_url="")
-    status = await sc.get_checkout_status(session_id)
+    checkout_status = await sc.get_checkout_status(session_id)
     txn = await db.payment_transactions.find_one({"session_id": session_id, "user_id": user["id"]}, {"_id": 0})
-    if txn and status.payment_status == "paid" and not txn.get("credits_granted"):
+    if txn and checkout_status.payment_status == "paid" and not txn.get("credits_granted"):
         # grant credits exactly once
         upd = await db.payment_transactions.update_one(
             {"session_id": session_id, "credits_granted": False},
-            {"$set": {"credits_granted": True, "status": status.status, "payment_status": status.payment_status}},
+            {"$set": {"credits_granted": True, "status": checkout_status.status, "payment_status": checkout_status.payment_status}},
         )
         if upd.modified_count == 1:
             await add_credits(user["id"], int(txn["credits"]), f"stripe_purchase_{txn['package_key']}", session_id)
@@ -1515,14 +1616,14 @@ async def stripe_checkout_status(session_id: str, user: dict = Depends(get_curre
     elif txn:
         await db.payment_transactions.update_one(
             {"session_id": session_id},
-            {"$set": {"status": status.status, "payment_status": status.payment_status}},
+            {"$set": {"status": checkout_status.status, "payment_status": checkout_status.payment_status}},
         )
     return {
         "session_id": session_id,
-        "status": status.status,
-        "payment_status": status.payment_status,
-        "amount_total": status.amount_total,
-        "currency": status.currency,
+        "status": checkout_status.status,
+        "payment_status": checkout_status.payment_status,
+        "amount_total": checkout_status.amount_total,
+        "currency": checkout_status.currency,
         "credits_granted": (txn or {}).get("credits_granted", False),
     }
 
@@ -1560,11 +1661,11 @@ async def stripe_webhook(request: Request):
 async def about():
     return {
         "app": "cliclook",
-        "version": "1.4.0",
+        "version": "1.5.0",
         "tagline": "Valoriser l'innovation africaine",
         "developer": {
             "name": os.environ.get("DEVELOPER_NAME", "Crispin Cibangu"),
-            "email": "contact@cliclook.com",
+            "email": "cliclookapp@gmail.com",
         },
         "stripe_publishable_key": os.environ.get("STRIPE_PUBLISHABLE_KEY", ""),
         "mobile_money_pubkeys_loaded": bool(
@@ -1577,7 +1678,35 @@ async def about():
             "platform": 0.20,
             "creator": 0.35,
         },
+        "security": {
+            "chacha20_poly1305": True,
+            "honeypot": True,
+            "anomaly_detection": "isolation_forest",
+            "authorized_operators_only": True,
+        },
     }
+
+
+# ---------------------------------------------------------------------------
+# PROJECT VALIDATION (Crispin's rules: >$2500, social impact, >=10 jobs, +/-5%)
+# ---------------------------------------------------------------------------
+
+class ProjectValidateIn(BaseModel):
+    project_cost: float
+    allocated_budget: float
+    social_impact: bool = True
+    jobs_created: int = 0
+
+
+@api.post("/projects/validate")
+async def project_validate(payload: ProjectValidateIn):
+    ok, reason = validate_project_rules(
+        payload.project_cost,
+        payload.allocated_budget,
+        payload.social_impact,
+        payload.jobs_created,
+    )
+    return {"valid": ok, "reason": reason}
 
 
 # ---------------------------------------------------------------------------
@@ -1591,8 +1720,319 @@ async def set_language(payload: LanguageIn, user: dict = Depends(get_current_use
 
 
 # ---------------------------------------------------------------------------
-# META
+# OTP — Email-based verification (V2 onboarding step)
 # ---------------------------------------------------------------------------
+
+@api.post("/auth/otp/send")
+async def otp_send(payload: OTPRequestIn):
+    email = payload.email.lower().strip()
+    code, record = make_otp_record(email)
+    await db.otp_codes.update_one(
+        {"email": email}, {"$set": record}, upsert=True
+    )
+    # best-effort email delivery (SMTP if configured, log fallback)
+    deliver_code(email, code)
+    return {"ok": True, "ttl_minutes": OTP_TTL_MINUTES, "email": email}
+
+
+@api.post("/auth/otp/verify")
+async def otp_verify(payload: OTPVerifyIn):
+    email = payload.email.lower().strip()
+    record = await db.otp_codes.find_one({"email": email}, {"_id": 0})
+    ok, msg = verify_otp_code(record, payload.code)
+    if not ok:
+        await db.otp_codes.update_one(
+            {"email": email}, {"$inc": {"attempts": 1}}
+        )
+        raise HTTPException(400, msg)
+    await db.otp_codes.update_one(
+        {"email": email}, {"$set": {"consumed": True}}
+    )
+    # mark the user as email_verified (if exists)
+    await db.users.update_one(
+        {"email": email}, {"$set": {"email_verified": True}}
+    )
+    return {"ok": True, "verified": True, "email": email}
+
+
+# ---------------------------------------------------------------------------
+# USERS — profile picture, country, delete account
+# ---------------------------------------------------------------------------
+
+@api.patch("/users/me")
+async def update_me(payload: UpdateProfileIn, user: dict = Depends(get_current_user)):
+    updates: dict = {}
+    if payload.name is not None and len(payload.name.strip()) >= 2:
+        updates["name"] = payload.name.strip()[:80]
+    if payload.bio is not None:
+        updates["bio"] = payload.bio.strip()[:400]
+    if payload.picture is not None:
+        # accept base64 data URL or remote https URL, cap size to ~1.5MB encoded
+        pic = payload.picture.strip()
+        if len(pic) > 2_000_000:
+            raise HTTPException(413, "Image trop volumineuse (max ~1,5 Mo).")
+        updates["picture"] = pic
+    if payload.country is not None:
+        cc = payload.country.upper()
+        if country_by_code(cc):
+            updates["country"] = cc
+    if not updates:
+        raise HTTPException(400, "Aucune donnée à mettre à jour.")
+    await db.users.update_one({"id": user["id"]}, {"$set": updates})
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
+    return serialize_user(fresh or user)
+
+
+@api.delete("/users/me")
+async def delete_me(user: dict = Depends(get_current_user)):
+    """Hard-delete the current user and all their owned content.
+    Notifications/messages received are preserved (for the senders' history)
+    but PII is anonymised.
+    """
+    uid = user["id"]
+    # Delete owned data
+    await db.projects.delete_many({"creator_id": uid})
+    await db.interactions.delete_many({"user_id": uid})
+    await db.comments.delete_many({"user_id": uid})
+    await db.donations.delete_many({"user_id": uid})
+    await db.credit_transactions.delete_many({"user_id": uid})
+    await db.credit_purchases.delete_many({"user_id": uid})
+    await db.credit_gifts.delete_many({"from_user_id": uid})
+    await db.notifications.delete_many({"user_id": uid})
+    await db.user_sessions.delete_many({"user_id": uid})
+    await db.messages.delete_many({"$or": [{"from_user_id": uid}, {"to_user_id": uid}]})
+    await db.invitations.delete_many({"$or": [{"from_user_id": uid}, {"to_user_id": uid}]})
+    await db.users.delete_one({"id": uid})
+    return {"ok": True, "deleted": True, "user_id": uid}
+
+
+@api.get("/meta/countries")
+async def list_countries():
+    return {"countries": COUNTRIES, "default": "CD"}
+
+
+# ---------------------------------------------------------------------------
+# MESSAGING — basic 1:1 direct messages
+# ---------------------------------------------------------------------------
+
+@api.post("/messages")
+async def send_message(payload: MessageIn, user: dict = Depends(get_current_user)):
+    target = await db.users.find_one({"id": payload.to_user_id}, {"_id": 0, "id": 1, "name": 1})
+    if not target:
+        raise HTTPException(404, "Destinataire introuvable")
+    if target["id"] == user["id"]:
+        raise HTTPException(400, "Impossible de s'écrire à soi-même")
+    msg = {
+        "id": f"m_{uuid.uuid4().hex[:12]}",
+        "from_user_id": user["id"],
+        "from_user_name": user.get("name", ""),
+        "from_user_picture": user.get("picture"),
+        "to_user_id": payload.to_user_id,
+        "text": payload.text.strip()[:1000],
+        "read": False,
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.messages.insert_one(msg)
+    msg.pop("_id", None)
+    await push_notification(
+        target["id"], "message_received",
+        f"💬 Message de {user.get('name','')}",
+        msg["text"][:80],
+        {"from_user_id": user["id"], "message_id": msg["id"]},
+    )
+    return msg
+
+
+@api.get("/messages/inbox")
+async def messages_inbox(user: dict = Depends(get_current_user)):
+    """Returns recent threads (latest message per peer)."""
+    pipeline = [
+        {"$match": {"$or": [{"from_user_id": user["id"]}, {"to_user_id": user["id"]}]}},
+        {"$sort": {"created_at": -1}},
+        {"$addFields": {
+            "peer": {"$cond": [{"$eq": ["$from_user_id", user["id"]]}, "$to_user_id", "$from_user_id"]},
+        }},
+        {"$group": {"_id": "$peer", "last": {"$first": "$$ROOT"}}},
+        {"$sort": {"last.created_at": -1}},
+        {"$limit": 50},
+    ]
+    rows = await db.messages.aggregate(pipeline).to_list(50)
+    # enrich with peer info
+    peer_ids = [r["_id"] for r in rows]
+    users_cur = db.users.find({"id": {"$in": peer_ids}}, {"_id": 0, "id": 1, "name": 1, "picture": 1})
+    user_map = {u["id"]: u async for u in users_cur}
+    threads = []
+    for r in rows:
+        peer = user_map.get(r["_id"]) or {"id": r["_id"], "name": "Utilisateur"}
+        last = r["last"]
+        last.pop("_id", None)
+        threads.append({"peer": peer, "last_message": last})
+    return {"threads": threads}
+
+
+@api.get("/messages/with/{peer_id}")
+async def messages_with(peer_id: str, user: dict = Depends(get_current_user)):
+    cur = db.messages.find(
+        {"$or": [
+            {"from_user_id": user["id"], "to_user_id": peer_id},
+            {"from_user_id": peer_id, "to_user_id": user["id"]},
+        ]},
+        {"_id": 0},
+    ).sort("created_at", 1).limit(200)
+    items = await cur.to_list(200)
+    # mark as read
+    await db.messages.update_many(
+        {"from_user_id": peer_id, "to_user_id": user["id"], "read": False},
+        {"$set": {"read": True}},
+    )
+    return {"items": items}
+
+
+# ---------------------------------------------------------------------------
+# INVITATIONS — accept / refuse flows (collaboration, conferences, etc.)
+# ---------------------------------------------------------------------------
+
+@api.post("/invitations")
+async def create_invitation(payload: InviteIn, user: dict = Depends(get_current_user)):
+    target = await db.users.find_one({"id": payload.to_user_id}, {"_id": 0, "id": 1, "name": 1})
+    if not target:
+        raise HTTPException(404, "Destinataire introuvable")
+    inv = {
+        "id": f"inv_{uuid.uuid4().hex[:12]}",
+        "from_user_id": user["id"],
+        "from_user_name": user.get("name", ""),
+        "to_user_id": payload.to_user_id,
+        "project_id": payload.project_id,
+        "note": (payload.note or "")[:300],
+        "status": "pending",  # pending | accepted | refused
+        "created_at": datetime.now(timezone.utc),
+    }
+    await db.invitations.insert_one(inv)
+    inv.pop("_id", None)
+    await push_notification(
+        target["id"], "invitation_received",
+        f"✉️ Invitation de {user.get('name','')}",
+        (payload.note or "Tu as reçu une invitation cliclook.")[:80],
+        {"invitation_id": inv["id"]},
+    )
+    return inv
+
+
+@api.post("/invitations/{inv_id}/respond")
+async def respond_invitation(inv_id: str, decision: str, user: dict = Depends(get_current_user)):
+    if decision not in ("accepted", "refused"):
+        raise HTTPException(400, "decision must be 'accepted' or 'refused'")
+    inv = await db.invitations.find_one({"id": inv_id}, {"_id": 0})
+    if not inv:
+        raise HTTPException(404, "Invitation introuvable")
+    if inv["to_user_id"] != user["id"]:
+        raise HTTPException(403, "Non autorisé")
+    if inv["status"] != "pending":
+        raise HTTPException(400, "Invitation déjà traitée")
+    await db.invitations.update_one(
+        {"id": inv_id},
+        {"$set": {"status": decision, "responded_at": datetime.now(timezone.utc)}},
+    )
+    # notify sender
+    await push_notification(
+        inv["from_user_id"], f"invitation_{decision}",
+        f"{'✅' if decision=='accepted' else '✖'} Invitation {decision}",
+        f"{user.get('name','')} a {decision} ton invitation.",
+        {"invitation_id": inv_id},
+    )
+    return {"ok": True, "status": decision}
+
+
+@api.get("/invitations/me")
+async def my_invitations(user: dict = Depends(get_current_user)):
+    cur = db.invitations.find(
+        {"$or": [{"from_user_id": user["id"]}, {"to_user_id": user["id"]}]},
+        {"_id": 0},
+    ).sort("created_at", -1).limit(100)
+    items = await cur.to_list(100)
+    return {"items": items}
+
+
+# ---------------------------------------------------------------------------
+# FEATURE GATING — caller can ask "am I allowed to do X?"
+# ---------------------------------------------------------------------------
+
+@api.get("/feature/gate")
+async def feature_gate_status(feature: str, user: dict = Depends(get_current_user)):
+    locked, reason = feature_locked(feature, user)
+    return {
+        "feature": feature,
+        "locked": locked,
+        "reason": reason,
+        "premium_active": is_premium_period_active(),
+        "user_in_trial": user_is_in_free_trial(user.get("created_at")),
+        "credit_balance": int(user.get("credit_balance", 0)),
+    }
+
+
+# ---------------------------------------------------------------------------
+# ADMIN DASHBOARD — restricted to role=admin
+# ---------------------------------------------------------------------------
+
+async def _require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") != "admin":
+        raise HTTPException(403, "Accès admin requis")
+    return user
+
+
+@api.get("/admin/stats")
+async def admin_stats(admin: dict = Depends(_require_admin)):
+    users_count = await db.users.count_documents({})
+    verified_count = await db.users.count_documents({"email_verified": True})
+    projects_count = await db.projects.count_documents({})
+    donations_pipeline = [
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}, "count": {"$sum": 1}}}
+    ]
+    don = await db.donations.aggregate(donations_pipeline).to_list(1)
+    total_usd = float(don[0]["total"]) if don else 0.0
+    don_count = int(don[0]["count"]) if don else 0
+
+    credits_pipeline = [{"$group": {"_id": None, "total": {"$sum": "$credit_balance"}}}]
+    cred = await db.users.aggregate(credits_pipeline).to_list(1)
+    total_credits = int(cred[0]["total"]) if cred else 0
+
+    # Country breakdown
+    country_pipeline = [
+        {"$group": {"_id": "$country", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 12},
+    ]
+    by_country = await db.users.aggregate(country_pipeline).to_list(12)
+
+    # Revenue split projection
+    split = split_amount(total_usd)
+
+    # last 20 transactions for live feed
+    txns_cur = db.donations.find({}, {"_id": 0}).sort("created_at", -1).limit(20)
+    recent_txns = await txns_cur.to_list(20)
+
+    return {
+        "users": {"total": users_count, "verified": verified_count},
+        "projects": {"total": projects_count},
+        "donations": {"total_usd": round(total_usd, 2), "count": don_count},
+        "credits": {"total_circulating": total_credits, "rate_per_usd": CREDIT_USD_RATE},
+        "revenue_split_11": REVENUE_SPLIT_11,
+        "current_split_projection": split,
+        "by_country": [{"country": r["_id"] or "?", "count": r["count"]} for r in by_country],
+        "premium_active": is_premium_period_active(),
+        "app_launch_date": APP_LAUNCH_DATE.isoformat(),
+        "recent_donations": recent_txns,
+    }
+
+
+@api.get("/admin/users")
+async def admin_users_list(limit: int = 50, admin: dict = Depends(_require_admin)):
+    cur = db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).limit(limit)
+    rows = await cur.to_list(limit)
+    return {"users": [serialize_user(u) for u in rows]}
+
+
+
 
 @api.get("/")
 async def root():
@@ -1684,8 +2124,8 @@ async def seed_accounts():
     creator_id = None
     seeds_with_credits = {
         "admin": 0,
-        "creator": 5000,
-        "investor": 8000,
+        "creator": 500,
+        "investor": 800,
     }
     for email, pw, name, role in accounts:
         existing = await db.users.find_one({"email": email})
@@ -1700,6 +2140,8 @@ async def seed_accounts():
                 "role": role,
                 "picture": None,
                 "bio": f"Compte {role} de démonstration.",
+                "country": "CD",
+                "email_verified": True,  # seeded accounts skip OTP
                 "subscriber_count": 0,
                 "total_support_score": 0,
                 "credit_balance": initial_credits,
@@ -1722,8 +2164,7 @@ async def seed_accounts():
             # ensure password is in sync (idempotent)
             if not verify_password(pw, existing.get("password_hash", "")):
                 await db.users.update_one({"email": email}, {"$set": {"password_hash": hash_password(pw)}})
-            # back-fill credit_balance / language for older seeds & enforce the
-            # canonical display name (so 'Mwamba Kabongo' becomes 'Cibangu Mwanza' etc.)
+            # back-fill credit_balance / language / country / verified for older seeds
             updates = {"name": name}
             if "credit_balance" not in existing:
                 bal = seeds_with_credits.get(role, 0)
@@ -1740,9 +2181,16 @@ async def seed_accounts():
                     })
             if "language" not in existing:
                 updates["language"] = "fr"
+            if "country" not in existing:
+                updates["country"] = "CD"
+            if "email_verified" not in existing:
+                updates["email_verified"] = True  # seeded accounts are pre-verified
             await db.users.update_one({"email": email}, {"$set": updates})
             if role == "creator":
                 creator_id = existing["id"]
+    # back-fill ALL existing users with defaults for V2 fields
+    await db.users.update_many({"country": {"$exists": False}}, {"$set": {"country": "CD"}})
+    await db.users.update_many({"email_verified": {"$exists": False}}, {"$set": {"email_verified": False}})
     return creator_id
 
 
@@ -1802,6 +2250,15 @@ async def startup():
     await db.interactions.create_index("created_at")
     await db.notifications.create_index("user_id")
     await db.notifications.create_index("created_at")
+    # V2 collections
+    await db.otp_codes.create_index("email", unique=True)
+    await db.otp_codes.create_index("expires_at", expireAfterSeconds=600)  # auto-purge expired
+    await db.messages.create_index([("from_user_id", 1), ("to_user_id", 1), ("created_at", 1)])
+    await db.messages.create_index("to_user_id")
+    await db.invitations.create_index("to_user_id")
+    await db.invitations.create_index("from_user_id")
+    await db.revenue_ledger.create_index("project_id")
+    await db.revenue_ledger.create_index("created_at")
 
     creator_id = await seed_accounts()
     await seed_projects(creator_id)

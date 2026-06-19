@@ -190,7 +190,7 @@ export default function Donate() {
                   {insufficient ? (
                     <Text style={styles.insufficient}>{t("credits.insufficient")} ({balance})</Text>
                   ) : (
-                    <Text style={styles.eq}>≈ ${(cVal / 1000).toFixed(2)} {t("common.usd")}</Text>
+                    <Text style={styles.eq}>≈ ${(cVal / 100).toFixed(2)} {t("common.usd")}</Text>
                   )}
                 </>
               ) : (

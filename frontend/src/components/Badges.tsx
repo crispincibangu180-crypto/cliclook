@@ -44,21 +44,36 @@ export function FundingProgress({
   objective,
   locked,
   style,
+  isOwner = false,
+  progressPct,
 }: {
-  raised: number;
+  raised: number | null | undefined;
   objective: number;
   locked: boolean;
   style?: ViewStyle;
+  isOwner?: boolean;
+  progressPct?: number;
 }) {
-  const pct = Math.max(0, Math.min(100, (raised / Math.max(objective, 1)) * 100));
+  // When raised is null (visitor mode), use the server-provided progressPct
+  // so the visitor still sees the momentum (%) but never the actual USD raised.
+  const hasAmount = typeof raised === "number" && !isNaN(raised);
+  const pct = typeof progressPct === "number"
+    ? Math.max(0, Math.min(100, progressPct))
+    : Math.max(0, Math.min(100, ((raised || 0) / Math.max(objective, 1)) * 100));
   return (
     <View style={style}>
       <View style={styles.track} testID="funding-progress-track">
         <View style={[styles.fill, { width: `${pct}%`, backgroundColor: locked ? COLORS.primary : COLORS.success }]} />
       </View>
       <View style={styles.row}>
-        <Text style={styles.amount}>${raised.toFixed(0)}</Text>
-        <Text style={styles.objective}>/ ${objective.toFixed(0)}</Text>
+        {isOwner && hasAmount ? (
+          <>
+            <Text style={styles.amount}>${(raised as number).toFixed(0)}</Text>
+            <Text style={styles.objective}>/ ${objective.toFixed(0)}</Text>
+          </>
+        ) : (
+          <Text style={styles.objective}>Objectif ${objective.toFixed(0)}</Text>
+        )}
         <View style={{ flex: 1 }} />
         <Text style={[styles.pct, { color: locked ? COLORS.primary : COLORS.success }]}>{pct.toFixed(0)}%</Text>
       </View>

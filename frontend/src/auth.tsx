@@ -9,8 +9,12 @@ export type User = {
   role: string;
   picture?: string | null;
   bio?: string | null;
+  country?: string;
+  email_verified?: boolean;
   subscriber_count: number;
   total_support_score: number;
+  credit_balance?: number;
+  language?: string;
   created_at: string;
 };
 
@@ -18,10 +22,11 @@ type AuthState = {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string, role?: string) => Promise<void>;
+  register: (email: string, password: string, name: string, role?: string, country?: string) => Promise<void>;
   loginWithGoogleSession: (sessionId: string) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
+  setUser: (u: User | null) => void;
 };
 
 const AuthCtx = createContext<AuthState | null>(null);
@@ -61,8 +66,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     registerPush().catch(() => {});
   };
 
-  const register = async (email: string, password: string, name: string, role?: string) => {
-    const r: any = await api.register({ email, password, name, role });
+  const register = async (email: string, password: string, name: string, role?: string, country?: string) => {
+    const r: any = await api.register({ email, password, name, role, country });
     await api.setToken(r.access_token);
     setUser(r.user);
     registerPush().catch(() => {});
@@ -84,7 +89,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthCtx.Provider value={{ user, loading, login, register, loginWithGoogleSession, logout, refresh }}>
+    <AuthCtx.Provider value={{ user, loading, login, register, loginWithGoogleSession, logout, refresh, setUser }}>
       {children}
     </AuthCtx.Provider>
   );

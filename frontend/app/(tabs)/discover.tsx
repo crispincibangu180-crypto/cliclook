@@ -178,6 +178,8 @@ export default function Discover() {
                         raised={p.raised_amount}
                         objective={p.objective_amount}
                         locked={p.locked}
+                        isOwner={p.is_owner}
+                        progressPct={p.progress_pct}
                         style={{ marginTop: 6 }}
                       />
                     </View>

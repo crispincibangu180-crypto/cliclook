@@ -202,7 +202,7 @@ export default function CreditsScreen() {
                 <Text style={styles.heroLabel}>{t("credits.balance")}</Text>
               </View>
               <Text style={styles.heroBalance} testID="credits-balance">{balance.toLocaleString()}</Text>
-              <Text style={styles.heroEq}>≈ ${(balance / 1000).toFixed(2)} {t("common.usd")}</Text>
+              <Text style={styles.heroEq}>≈ ${(balance / 100).toFixed(2)} {t("common.usd")} · 1 CP = 1 Mo</Text>
               <TouchableOpacity testID="credits-bonus" style={styles.bonusBtn} onPress={claimBonus} activeOpacity={0.85}>
                 <Calendar color={COLORS.textInverse} size={14} />
                 <Text style={styles.bonusBtnText}>{t("credits.daily")}</Text>

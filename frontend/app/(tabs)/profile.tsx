@@ -12,6 +12,7 @@ import {
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { SafeAreaView } from "react-native-safe-area-context";
+import * as ImagePicker from "expo-image-picker";
 import {
   LogOut,
   Sparkles,
@@ -23,6 +24,10 @@ import {
   Coins,
   Globe,
   Gift,
+  Camera,
+  Trash2,
+  Shield,
+  MessageCircle,
 } from "lucide-react-native";
 import { api } from "../../src/api";
 import { useAuth } from "../../src/auth";
@@ -32,13 +37,14 @@ import { TierPill, FundingProgress } from "../../src/components/Badges";
 
 export default function Profile() {
   const router = useRouter();
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
   const { t, lang } = useI18n();
   const langInfo = LANGUAGES.find((l) => l.key === lang);
   const [projects, setProjects] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [insight, setInsight] = useState<string | null>(null);
   const [insightLoading, setInsightLoading] = useState(false);
+  const [uploadingPic, setUploadingPic] = useState(false);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -58,10 +64,44 @@ export default function Profile() {
     try {
       const r: any = await api.aiInsights();
       setInsight(r.answer);
-    } catch (e: any) {
+    } catch (_e: any) {
       setInsight("Coach IA temporairement indisponible.");
     } finally {
       setInsightLoading(false);
+    }
+  };
+
+  const pickProfilePic = async () => {
+    try {
+      // Request permission contextually
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        if (!perm.canAskAgain) {
+          Alert.alert(
+            "Permission requise",
+            "Active l'accès à tes photos dans les réglages pour mettre à jour ton avatar.",
+            [{ text: "OK" }],
+          );
+        }
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.7,
+        allowsEditing: true,
+        aspect: [1, 1],
+        base64: true,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const a = result.assets[0];
+      const dataUrl = a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri;
+      setUploadingPic(true);
+      const updated: any = await api.updateMe({ picture: dataUrl });
+      setUser(updated);
+    } catch (e: any) {
+      Alert.alert("Erreur", e?.message || "Impossible de mettre à jour la photo");
+    } finally {
+      setUploadingPic(false);
     }
   };
 
@@ -78,6 +118,28 @@ export default function Profile() {
       },
     ]);
 
+  const onDeleteAccount = () =>
+    Alert.alert(
+      "Supprimer mon compte ?",
+      "Cette action est définitive. Tes projets, dons, messages et notifications seront supprimés. Cette action ne peut pas être annulée.",
+      [
+        { text: "Annuler", style: "cancel" },
+        {
+          text: "Supprimer définitivement",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await api.deleteMe();
+              await logout();
+              router.replace("/login");
+            } catch (e: any) {
+              Alert.alert("Erreur", e?.message || "Suppression impossible");
+            }
+          },
+        },
+      ],
+    );
+
   if (!user || loading) {
     return (
       <View style={[styles.root, { alignItems: "center", justifyContent: "center" }]}>
@@ -93,15 +155,42 @@ export default function Profile() {
         <LinearGradient colors={["rgba(230,168,65,0.18)", "transparent"]} style={styles.headerBg} />
 
         <View style={styles.header}>
-          <View style={styles.avatarBig}>
-            {user.picture ? (
-              <Image source={{ uri: user.picture }} style={StyleSheet.absoluteFill} />
-            ) : (
-              <Text style={styles.avatarBigText}>{user.name.slice(0, 1).toUpperCase()}</Text>
-            )}
-          </View>
+          <TouchableOpacity onPress={pickProfilePic} activeOpacity={0.85} testID="profile-pic-edit" style={styles.avatarWrap}>
+            <View style={styles.avatarBig}>
+              {user.picture ? (
+                <Image source={{ uri: user.picture }} style={StyleSheet.absoluteFill} />
+              ) : (
+                <Text style={styles.avatarBigText}>{user.name.slice(0, 1).toUpperCase()}</Text>
+              )}
+              {uploadingPic && (
+                <View style={[StyleSheet.absoluteFill, styles.avatarLoading]}>
+                  <ActivityIndicator color={COLORS.textInverse} />
+                </View>
+              )}
+            </View>
+            <View style={styles.cameraBadge}>
+              <Camera color={COLORS.textInverse} size={14} />
+            </View>
+          </TouchableOpacity>
           <Text style={styles.name}>{user.name}</Text>
           <Text style={styles.role}>{user.role.toUpperCase()} · {user.email}</Text>
+          {user.email_verified ? (
+            <View style={styles.verifiedPill}>
+              <Text style={styles.verifiedText}>✓ Email vérifié</Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.verifyPill}
+              onPress={async () => {
+                try {
+                  await api.otpSend(user.email);
+                  router.push({ pathname: "/verify-otp", params: { email: user.email } });
+                } catch {}
+              }}
+            >
+              <Text style={styles.verifyText}>Vérifier mon email</Text>
+            </TouchableOpacity>
+          )}
 
           <View style={styles.statsRow}>
             <Stat icon={<Users color={COLORS.textPrimary} size={16} />} value={user.subscriber_count} label={t("profile.subscribers")} />
@@ -110,7 +199,7 @@ export default function Profile() {
           </View>
         </View>
 
-        {/* Quick links: Credits + Language + Referral */}
+        {/* Quick links: Credits + Messages */}
         <View style={styles.linksRow}>
           <TouchableOpacity testID="profile-credits" style={styles.linkCard} onPress={() => router.push("/credits")} activeOpacity={0.85}>
             <View style={[styles.linkIcon, { backgroundColor: COLORS.primaryMuted }]}>
@@ -118,16 +207,29 @@ export default function Profile() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.linkTitle}>{t("credits.title")}</Text>
-              <Text style={styles.linkSub}>{(user.credit_balance ?? 0).toLocaleString()}</Text>
+              <Text style={styles.linkSub} numberOfLines={1}>{(user.credit_balance ?? 0).toLocaleString()} CP</Text>
             </View>
           </TouchableOpacity>
+          <TouchableOpacity testID="profile-messages" style={styles.linkCard} onPress={() => router.push("/messages")} activeOpacity={0.85}>
+            <View style={[styles.linkIcon, { backgroundColor: "rgba(34,197,94,0.15)" }]}>
+              <MessageCircle color={COLORS.success} size={18} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.linkTitle}>Messages</Text>
+              <Text style={styles.linkSub} numberOfLines={1}>Discussions</Text>
+            </View>
+          </TouchableOpacity>
+        </View>
+
+        {/* Quick links: Referral + Language */}
+        <View style={styles.linksRow}>
           <TouchableOpacity testID="profile-referral" style={styles.linkCard} onPress={() => router.push("/referral")} activeOpacity={0.85}>
             <View style={[styles.linkIcon, { backgroundColor: "rgba(217,96,59,0.15)" }]}>
               <Gift color={COLORS.secondary} size={18} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.linkTitle}>Parrainage</Text>
-              <Text style={styles.linkSub}>×2 sur cadeaux</Text>
+              <Text style={styles.linkSub} numberOfLines={1}>×2 sur cadeaux</Text>
             </View>
           </TouchableOpacity>
           <TouchableOpacity testID="profile-language" style={styles.linkCard} onPress={() => router.push("/language")} activeOpacity={0.85}>
@@ -136,16 +238,31 @@ export default function Profile() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={styles.linkTitle}>{t("profile.language")}</Text>
-              <Text style={styles.linkSub}>{langInfo?.flag} {langInfo?.label}</Text>
+              <Text style={styles.linkSub} numberOfLines={1}>{langInfo?.flag} {langInfo?.label}</Text>
             </View>
           </TouchableOpacity>
         </View>
 
+        {/* Admin dashboard link (admin role only) */}
+        {user.role === "admin" && (
+          <View style={styles.linksRow}>
+            <TouchableOpacity testID="profile-admin" style={[styles.linkCard, { flexBasis: "100%" }]} onPress={() => router.push("/admin")} activeOpacity={0.85}>
+              <View style={[styles.linkIcon, { backgroundColor: "rgba(0,128,128,0.15)" }]}>
+                <Shield color="#0EA5A4" size={18} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.linkTitle}>Dashboard dev</Text>
+                <Text style={styles.linkSub}>Stats globales, revenus, utilisateurs</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+        )}
+
         <TouchableOpacity testID="profile-about" style={styles.aboutLink} onPress={() => router.push("/about")} activeOpacity={0.85}>
-          <Text style={styles.aboutLinkText}>À propos · cliclook v1.3</Text>
+          <Text style={styles.aboutLinkText}>À propos · cliclook v1.5</Text>
         </TouchableOpacity>
 
-        {/* AI insights */}
+        {/* AI insights + logout + delete */}
         <View style={styles.actionsRow}>
           <TouchableOpacity testID="profile-ask-coach" style={styles.bigBtn} onPress={askInsights} activeOpacity={0.85}>
             <Sparkles color={COLORS.primary} size={16} />
@@ -156,6 +273,11 @@ export default function Profile() {
             <Text style={styles.bigBtnText}>{t("profile.logout")}</Text>
           </TouchableOpacity>
         </View>
+
+        <TouchableOpacity testID="profile-delete" style={styles.dangerBtn} onPress={onDeleteAccount} activeOpacity={0.85}>
+          <Trash2 color={COLORS.error} size={14} />
+          <Text style={styles.dangerText}>Supprimer mon compte</Text>
+        </TouchableOpacity>
 
         {insightLoading ? (
           <View style={styles.aiCard}>
@@ -198,7 +320,7 @@ export default function Profile() {
                   {p.tier_unlocked ? <TierPill tier={p.tier_unlocked} /> : null}
                 </View>
                 <Text style={styles.rowTitle} numberOfLines={2}>{p.title}</Text>
-                <FundingProgress raised={p.raised_amount} objective={p.objective_amount} locked={p.locked} style={{ marginTop: 6 }} />
+                <FundingProgress raised={p.raised_amount} objective={p.objective_amount} locked={p.locked} isOwner={true} progressPct={p.progress_pct} style={{ marginTop: 6 }} />
               </View>
               <ChevronRight color={COLORS.textTertiary} size={18} />
             </TouchableOpacity>
@@ -223,6 +345,7 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: COLORS.bg },
   headerBg: { position: "absolute", top: 0, left: 0, right: 0, height: 280 },
   header: { paddingHorizontal: SPACING.lg, paddingTop: SPACING.lg, alignItems: "center" },
+  avatarWrap: { position: "relative" },
   avatarBig: {
     width: 96,
     height: 96,
@@ -235,6 +358,28 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   avatarBigText: { fontFamily: FONT.display, color: COLORS.primary, fontSize: 36 },
+  avatarLoading: { alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.5)", borderRadius: 48 },
+  cameraBadge: {
+    position: "absolute",
+    bottom: 0,
+    right: 0,
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: COLORS.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: COLORS.bg,
+  },
+  verifiedPill: { marginTop: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: "rgba(34,197,94,0.15)", borderWidth: 1, borderColor: COLORS.success },
+  verifiedText: { fontFamily: FONT.bold, color: COLORS.success, fontSize: 11 },
+  verifyPill: { marginTop: 8, paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10, backgroundColor: "rgba(217,96,59,0.15)", borderWidth: 1, borderColor: COLORS.secondary },
+  verifyText: { fontFamily: FONT.bold, color: COLORS.secondary, fontSize: 11 },
+
+  dangerBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginHorizontal: SPACING.lg, marginTop: SPACING.md, paddingVertical: 12, borderRadius: RADIUS.pill, borderWidth: 1, borderColor: COLORS.error, backgroundColor: "rgba(239,68,68,0.06)" },
+  dangerText: { fontFamily: FONT.bold, color: COLORS.error, fontSize: 12 },
+
   name: { fontFamily: FONT.display, color: COLORS.textPrimary, fontSize: 24, marginTop: SPACING.md, letterSpacing: -0.5 },
   role: { fontFamily: FONT.medium, color: COLORS.textSecondary, fontSize: 11, marginTop: 2, letterSpacing: 1 },
 
@@ -244,8 +389,8 @@ const styles = StyleSheet.create({
   statLab: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2 },
 
   actionsRow: { flexDirection: "row", gap: SPACING.md, paddingHorizontal: SPACING.lg, marginTop: SPACING.lg },
-  linksRow: { flexDirection: "row", gap: SPACING.md, paddingHorizontal: SPACING.lg, marginTop: SPACING.lg },
-  linkCard: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, padding: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
+  linksRow: { flexDirection: "row", flexWrap: "wrap", gap: SPACING.sm, paddingHorizontal: SPACING.lg, marginTop: SPACING.md },
+  linkCard: { flexBasis: "48%", flexGrow: 1, flexDirection: "row", alignItems: "center", gap: 10, padding: SPACING.md, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border },
   linkIcon: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   linkTitle: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },
   linkSub: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2 },

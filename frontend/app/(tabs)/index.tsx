@@ -296,6 +296,8 @@ function FeedItem({
           raised={item.raised_amount}
           objective={item.objective_amount}
           locked={item.locked}
+          isOwner={item.is_owner}
+          progressPct={item.progress_pct}
           style={{ marginTop: 8, paddingRight: 80 }}
         />
       </SafeAreaView>

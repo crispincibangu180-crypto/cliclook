@@ -58,7 +58,8 @@
           "color": "#E6A841",
           "defaultChannel": "default"
         }
-      ]
+      ],
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true
