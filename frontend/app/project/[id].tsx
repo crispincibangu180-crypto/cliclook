@@ -17,8 +17,11 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { ChevronLeft, Heart, Share2, MessageCircle, DollarSign, Send, Bell, Video, Users as UsersIcon, Megaphone, Radio } from "lucide-react-native";
+import { ChevronLeft, Heart, Share2, MessageCircle, DollarSign, Send, Bell, Video, Users as UsersIcon, Megaphone, Radio, FileText, Image as ImageIcon, Activity as ActivityIcon, BarChart3, Info, Plus, ExternalLink, Trash2 } from "lucide-react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import * as DocumentPicker from "expo-document-picker";
+import * as ImagePicker from "expo-image-picker";
+import * as WebBrowser from "expo-web-browser";
 import { api } from "../../src/api";
 import { COLORS, FONT, RADIUS, SPACING } from "../../src/theme";
 import { TierPill, FundingProgress, TierBadge } from "../../src/components/Badges";
@@ -37,6 +40,12 @@ export default function ProjectDetail() {
   const [loading, setLoading] = useState(true);
   const [liked, setLiked] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
+  const [activeTab, setActiveTab] = useState<"about" | "docs" | "videos" | "images" | "activity" | "stats">("about");
+  const [activities, setActivities] = useState<any[]>([]);
+  const [interactions30d, setInteractions30d] = useState<Record<string, number>>({});
+  const [media, setMedia] = useState<{ images: any[]; videos: any[]; documents: any[] }>({ images: [], videos: [], documents: [] });
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [uploadingKind, setUploadingKind] = useState<null | "image" | "video" | "document">(null);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -51,9 +60,119 @@ export default function ProjectDetail() {
     }
   }, [id]);
 
+  const loadActivities = useCallback(async () => {
+    if (!id) return;
+    try {
+      const r: any = await api.projectActivities(id as string);
+      setActivities(r.events || []);
+      setInteractions30d(r.interactions_30d || {});
+    } catch {}
+  }, [id]);
+
+  const loadMedia = useCallback(async () => {
+    if (!id) return;
+    setMediaLoading(true);
+    try {
+      const r: any = await api.projectMedia(id as string);
+      setMedia({ images: r.images || [], videos: r.videos || [], documents: r.documents || [] });
+    } catch {} finally {
+      setMediaLoading(false);
+    }
+  }, [id]);
+
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!project) return;
+    if (activeTab === "activity" || activeTab === "stats") loadActivities();
+    if (activeTab === "docs" || activeTab === "videos" || activeTab === "images") loadMedia();
+  }, [activeTab, project, loadActivities, loadMedia]);
+
+  const startConference = async () => {
+    if (!project) return;
+    const room = `cliclook-${project.id}`.replace(/[^a-zA-Z0-9-]/g, "");
+    const url = `https://meet.jit.si/${room}#config.subject=%22${encodeURIComponent(project.title)}%22`;
+    try {
+      await WebBrowser.openBrowserAsync(url);
+    } catch {
+      Linking.openURL(url);
+    }
+  };
+
+  const pickAndUpload = async (kind: "image" | "video" | "document") => {
+    if (!project?.is_owner) {
+      Alert.alert("Réservé au créateur", "Seul le créateur du projet peut ajouter des médias.");
+      return;
+    }
+    try {
+      let dataUrl: string | null = null;
+      let label: string | undefined;
+      if (kind === "document") {
+        const res = await DocumentPicker.getDocumentAsync({ type: ["application/pdf", "text/plain", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"], copyToCacheDirectory: true });
+        if (res.canceled || !res.assets?.[0]) return;
+        const file = res.assets[0];
+        label = file.name;
+        const resp = await fetch(file.uri);
+        const blob = await resp.blob();
+        if (blob.size > 3_000_000) {
+          Alert.alert("Fichier trop volumineux", "Max 3 Mo pour cette version.");
+          return;
+        }
+        dataUrl = await new Promise<string>((resolve, reject) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(fr.result as string);
+          fr.onerror = reject;
+          fr.readAsDataURL(blob);
+        });
+      } else {
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert("Permission requise", "Active l'accès aux médias pour publier.");
+          return;
+        }
+        const res = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: kind === "video" ? ImagePicker.MediaTypeOptions.Videos : ImagePicker.MediaTypeOptions.Images,
+          base64: true,
+          quality: 0.7,
+          videoMaxDuration: 60,
+        });
+        if (res.canceled || !res.assets?.[0]) return;
+        const a = res.assets[0];
+        if (kind === "image") {
+          dataUrl = a.base64 ? `data:image/jpeg;base64,${a.base64}` : a.uri;
+        } else {
+          // For videos on web we just keep the URI; on native we need base64 but file size becomes huge.
+          dataUrl = a.uri;
+        }
+        label = a.fileName || (kind === "video" ? "Vidéo" : "Image");
+      }
+      if (!dataUrl) return;
+      setUploadingKind(kind);
+      await api.addProjectMedia(project.id, { url: dataUrl, kind, label });
+      await loadMedia();
+      // refresh counts on the project doc
+      const fresh: any = await api.getProject(project.id);
+      setProject(fresh);
+    } catch (e: any) {
+      Alert.alert("Erreur upload", e?.message || "Impossible d'ajouter ce média.");
+    } finally {
+      setUploadingKind(null);
+    }
+  };
+
+  const removeMedia = async (item_id: string) => {
+    if (!project) return;
+    try {
+      await api.deleteProjectMedia(project.id, item_id);
+      await loadMedia();
+      const fresh: any = await api.getProject(project.id);
+      setProject(fresh);
+    } catch (e: any) {
+      Alert.alert("Erreur", e?.message || "Suppression impossible");
+    }
+  };
 
   const onLike = () => {
     if (liked || !project) return;
@@ -210,60 +329,197 @@ export default function ProjectDetail() {
               </View>
             </View>
 
-            {/* Description */}
-            <Text style={styles.section}>À propos du projet</Text>
-            <Text style={styles.desc}>{project.description}</Text>
-
-            {/* Actions principales */}
-            <View style={{ flexDirection: "row", gap: SPACING.md, marginTop: SPACING.lg }}>
-              <TouchableOpacity
-                testID="project-like"
-                onPress={onLike}
-                style={[styles.actBtn, liked && styles.actBtnActive]}
-                activeOpacity={0.85}
-              >
-                <Heart color={liked ? COLORS.error : COLORS.textPrimary} size={18} fill={liked ? COLORS.error : "transparent"} />
-                <Text style={styles.actBtnText}>{liked ? "Aimé" : "J'aime"}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="project-subscribe"
-                onPress={onSubscribe}
-                style={[styles.actBtn, subscribed && styles.actBtnSubscribed]}
-                activeOpacity={0.85}
-              >
-                <Bell color={subscribed ? COLORS.primary : COLORS.textPrimary} size={18} />
-                <Text style={styles.actBtnText}>{subscribed ? "Abonné" : "Suivre"}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="project-donate"
-                onPress={() => router.push(`/donate/${project.id}`)}
-                style={[styles.actBtn, { backgroundColor: COLORS.primary, borderColor: COLORS.primary }]}
-                activeOpacity={0.85}
-              >
-                <DollarSign color={COLORS.textInverse} size={18} strokeWidth={2.6} />
-                <Text style={[styles.actBtnText, { color: COLORS.textInverse }]}>Donner</Text>
-              </TouchableOpacity>
+            {/* TAB BAR — comprehension du projet */}
+            <View style={styles.tabBar}>
+              {[
+                { key: "about", label: "À propos", icon: <Info color={activeTab === "about" ? COLORS.primary : COLORS.textTertiary} size={16} /> },
+                { key: "docs", label: `Docs ${project.documents_count > 0 ? `(${project.documents_count})` : ""}`, icon: <FileText color={activeTab === "docs" ? COLORS.primary : COLORS.textTertiary} size={16} /> },
+                { key: "videos", label: `Vidéos ${project.videos_count > 0 ? `(${project.videos_count})` : ""}`, icon: <Video color={activeTab === "videos" ? COLORS.primary : COLORS.textTertiary} size={16} /> },
+                { key: "images", label: `Images ${project.images_count > 0 ? `(${project.images_count})` : ""}`, icon: <ImageIcon color={activeTab === "images" ? COLORS.primary : COLORS.textTertiary} size={16} /> },
+                { key: "activity", label: "Activités", icon: <ActivityIcon color={activeTab === "activity" ? COLORS.primary : COLORS.textTertiary} size={16} /> },
+                { key: "stats", label: "Interactions", icon: <BarChart3 color={activeTab === "stats" ? COLORS.primary : COLORS.textTertiary} size={16} /> },
+              ].map((t) => (
+                <TouchableOpacity
+                  key={t.key}
+                  testID={`tab-${t.key}`}
+                  style={[styles.tabBtn, activeTab === t.key && styles.tabBtnActive]}
+                  onPress={() => setActiveTab(t.key as any)}
+                  activeOpacity={0.85}
+                >
+                  {t.icon}
+                  <Text style={[styles.tabLabel, activeTab === t.key && styles.tabLabelActive]} numberOfLines={1}>
+                    {t.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
 
-            {/* Boutons "fonctionnalités avancées" demandés par Crispin */}
-            <Text style={styles.section}>Fonctionnalités du projet</Text>
-            <View style={styles.featureGrid}>
-              <FeatureBtn testID="feat-video-comment" icon={<Video color={COLORS.primary} size={20} />} label="Commentaire vidéo" sub="30s · 1min" onPress={() => Alert.alert("Commentaire vidéo", "Enregistrement vidéo activé via la caméra de ton téléphone (30s à 1 min).")} />
-              <FeatureBtn testID="feat-conference" icon={<UsersIcon color={COLORS.success} size={20} />} label="Conférence" sub="Salon audio/vidéo" onPress={() => Alert.alert("Conférence du projet", "Rejoindre le salon de conférence dédié à ce projet (audio + vidéo).")} />
-              <FeatureBtn testID="feat-awareness" icon={<Megaphone color={COLORS.secondary} size={20} />} label="Sensibilisation" sub="Vidéo de campagne" onPress={() => Alert.alert("Vidéo de sensibilisation", "Publie une vidéo de sensibilisation liée à ce projet. Multiples vidéos autorisées.")} />
-              <FeatureBtn testID="feat-live" icon={<Radio color={COLORS.error} size={20} />} label="Live direct" sub="Illimité" onPress={() => Alert.alert("Live du projet", "Démarrer un live illimité sur ce projet.")} />
-              <FeatureBtn testID="feat-view-comments" icon={<MessageCircle color={COLORS.textPrimary} size={20} />} label="Tous les commentaires" sub={`${comments.length} message(s)`} onPress={() => Alert.alert("Commentaires", `${comments.length} commentaire(s) — fais défiler la page pour les consulter et toucher un profil.`)} />
-              <FeatureBtn testID="feat-investor-signal" icon={<DollarSign color={COLORS.gold} size={20} />} label="Intérêt investisseur" sub="Aucun · Faible · Fort · Rachat" onPress={() => Alert.alert("Signaler ton intérêt", "Choisis ton niveau d'intérêt pour ce projet :\n• Aucun\n• Observation\n• Intérêt fort (financement)\n• Rachat total demandé\n\ncliclook arbitre entre toi et le porteur.")} />
-            </View>
+            {/* TAB CONTENT */}
+            {activeTab === "about" && (
+              <View>
+                <Text style={styles.tabSectionTitle}>Description</Text>
+                <Text style={styles.desc}>{project.description}</Text>
 
-            {/* Partage social */}
-            <Text style={styles.section}>Partager ce projet</Text>
-            <View style={styles.shareRow}>
-              <ShareBtn testID="share-tiktok" label="TikTok" letter="T" color="#FE2C55" onPress={() => onSocialShare("tiktok", project)} />
-              <ShareBtn testID="share-facebook" label="Facebook" letter="f" color="#1877F2" onPress={() => onSocialShare("facebook", project)} />
-              <ShareBtn testID="share-instagram" label="Instagram" letter="IG" color="#E4405F" onPress={() => onSocialShare("instagram", project)} />
-              <ShareBtn testID="share-whatsapp" label="WhatsApp" letter="W" color="#25D366" onPress={() => onSocialShare("whatsapp", project)} />
-            </View>
+                {/* Actions principales — toujours visibles dans À propos */}
+                <View style={{ flexDirection: "row", gap: SPACING.md, marginTop: SPACING.lg }}>
+                  <TouchableOpacity
+                    testID="project-like"
+                    onPress={onLike}
+                    style={[styles.actBtn, liked && styles.actBtnActive]}
+                    activeOpacity={0.85}
+                  >
+                    <Heart color={liked ? COLORS.error : COLORS.textPrimary} size={18} fill={liked ? COLORS.error : "transparent"} />
+                    <Text style={styles.actBtnText}>{liked ? "Aimé" : "J'aime"}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="project-subscribe"
+                    onPress={onSubscribe}
+                    style={[styles.actBtn, subscribed && styles.actBtnSubscribed]}
+                    activeOpacity={0.85}
+                  >
+                    <Bell color={subscribed ? COLORS.primary : COLORS.textPrimary} size={18} />
+                    <Text style={styles.actBtnText}>{subscribed ? "Abonné" : "Suivre"}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="project-donate"
+                    onPress={() => router.push(`/donate/${project.id}`)}
+                    style={[styles.actBtn, { backgroundColor: COLORS.primary, borderColor: COLORS.primary }]}
+                    activeOpacity={0.85}
+                  >
+                    <DollarSign color={COLORS.textInverse} size={18} strokeWidth={2.6} />
+                    <Text style={[styles.actBtnText, { color: COLORS.textInverse }]}>Donner</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.tabSectionTitle}>Fonctionnalités du projet</Text>
+                <View style={styles.featureGrid}>
+                  <FeatureBtn testID="feat-conference" icon={<UsersIcon color={COLORS.success} size={20} />} label="Conférence vidéo" sub="Jitsi Meet · Salon dédié" onPress={startConference} />
+                  <FeatureBtn testID="feat-video-comment" icon={<Video color={COLORS.primary} size={20} />} label="Commentaire vidéo" sub="30s · 1min" onPress={() => pickAndUpload("video")} />
+                  <FeatureBtn testID="feat-awareness" icon={<Megaphone color={COLORS.secondary} size={20} />} label="Sensibilisation" sub="Vidéo campagne" onPress={() => pickAndUpload("video")} />
+                  <FeatureBtn testID="feat-live" icon={<Radio color={COLORS.error} size={20} />} label="Live direct" sub="Illimité" onPress={startConference} />
+                  <FeatureBtn testID="feat-add-doc" icon={<FileText color={COLORS.gold} size={20} />} label="Document projet" sub="PDF · Word · Texte" onPress={() => pickAndUpload("document")} />
+                  <FeatureBtn testID="feat-add-image" icon={<ImageIcon color={COLORS.gold} size={20} />} label="Ajouter image" sub="Photo / illustration" onPress={() => pickAndUpload("image")} />
+                </View>
+
+                <Text style={styles.tabSectionTitle}>Partager ce projet</Text>
+                <View style={styles.shareRow}>
+                  <ShareBtn testID="share-tiktok" label="TikTok" letter="T" color="#FE2C55" onPress={() => onSocialShare("tiktok", project)} />
+                  <ShareBtn testID="share-facebook" label="Facebook" letter="f" color="#1877F2" onPress={() => onSocialShare("facebook", project)} />
+                  <ShareBtn testID="share-instagram" label="Instagram" letter="IG" color="#E4405F" onPress={() => onSocialShare("instagram", project)} />
+                  <ShareBtn testID="share-whatsapp" label="WhatsApp" letter="W" color="#25D366" onPress={() => onSocialShare("whatsapp", project)} />
+                </View>
+              </View>
+            )}
+
+            {activeTab === "docs" && (
+              <View>
+                <View style={styles.tabHeaderRow}>
+                  <Text style={styles.tabSectionTitle}>Documents projet</Text>
+                  {project.is_owner && (
+                    <TouchableOpacity testID="add-doc" style={styles.addBtn} onPress={() => pickAndUpload("document")} disabled={uploadingKind === "document"}>
+                      {uploadingKind === "document" ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <><Plus color={COLORS.textInverse} size={14} /><Text style={styles.addBtnText}>Ajouter</Text></>}
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {mediaLoading ? <ActivityIndicator color={COLORS.primary} style={{ marginTop: 12 }} /> : media.documents.length === 0 ? (
+                  <Text style={styles.empty}>Aucun document publié{project.is_owner ? " — ajoute le business plan, étude de marché, etc." : ""}</Text>
+                ) : (
+                  media.documents.map((d, i) => <MediaRow key={d.id || i} item={d} icon={<FileText color={COLORS.gold} size={20} />} canDelete={project.is_owner} onDelete={() => removeMedia(d.id)} />)
+                )}
+              </View>
+            )}
+
+            {activeTab === "videos" && (
+              <View>
+                <View style={styles.tabHeaderRow}>
+                  <Text style={styles.tabSectionTitle}>Vidéos publiées</Text>
+                  {project.is_owner && (
+                    <TouchableOpacity testID="add-video" style={styles.addBtn} onPress={() => pickAndUpload("video")} disabled={uploadingKind === "video"}>
+                      {uploadingKind === "video" ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <><Plus color={COLORS.textInverse} size={14} /><Text style={styles.addBtnText}>Ajouter</Text></>}
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {mediaLoading ? <ActivityIndicator color={COLORS.primary} style={{ marginTop: 12 }} /> : media.videos.length === 0 ? (
+                  <Text style={styles.empty}>Aucune vidéo publiée{project.is_owner ? " — sensibilisation, démo, témoignages…" : ""}</Text>
+                ) : (
+                  media.videos.map((v, i) => <MediaRow key={v.id || i} item={v} icon={<Video color={COLORS.primary} size={20} />} canDelete={project.is_owner} onDelete={() => removeMedia(v.id)} />)
+                )}
+              </View>
+            )}
+
+            {activeTab === "images" && (
+              <View>
+                <View style={styles.tabHeaderRow}>
+                  <Text style={styles.tabSectionTitle}>Galerie images</Text>
+                  {project.is_owner && (
+                    <TouchableOpacity testID="add-image" style={styles.addBtn} onPress={() => pickAndUpload("image")} disabled={uploadingKind === "image"}>
+                      {uploadingKind === "image" ? <ActivityIndicator color={COLORS.textInverse} size="small" /> : <><Plus color={COLORS.textInverse} size={14} /><Text style={styles.addBtnText}>Ajouter</Text></>}
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {mediaLoading ? <ActivityIndicator color={COLORS.primary} style={{ marginTop: 12 }} /> : media.images.length === 0 ? (
+                  <Text style={styles.empty}>Aucune image publiée.</Text>
+                ) : (
+                  <View style={styles.imagesGrid}>
+                    {media.images.map((img, i) => (
+                      <View key={img.id || i} style={styles.imageCell}>
+                        <Image source={{ uri: img.url }} style={styles.imageThumb} />
+                        {img.label && <Text style={styles.imageCaption} numberOfLines={1}>{img.label}</Text>}
+                        {project.is_owner && img.id && (
+                          <TouchableOpacity style={styles.imageDelete} onPress={() => removeMedia(img.id)}>
+                            <Trash2 color={COLORS.textInverse} size={12} />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {activeTab === "activity" && (
+              <View>
+                <Text style={styles.tabSectionTitle}>Activités du projet</Text>
+                {activities.length === 0 ? (
+                  <Text style={styles.empty}>Pas encore d'activités enregistrées.</Text>
+                ) : (
+                  activities.map((evt, i) => (
+                    <View key={evt.id || i} style={styles.eventRow}>
+                      <Text style={styles.eventIcon}>{evt.icon}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.eventTitle}>{evt.title}</Text>
+                        {!!evt.subtitle && <Text style={styles.eventSub} numberOfLines={2}>{evt.subtitle}</Text>}
+                        {!!evt.at && <Text style={styles.eventTime}>{new Date(evt.at).toLocaleString("fr")}</Text>}
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+            )}
+
+            {activeTab === "stats" && (
+              <View>
+                <Text style={styles.tabSectionTitle}>Interactions enregistrées</Text>
+                <View style={styles.statsGrid}>
+                  <StatCard label="Likes (total)" value={project.likes} color={COLORS.error} />
+                  <StatCard label="Commentaires" value={project.comments_count} color={COLORS.primary} />
+                  <StatCard label="Partages" value={project.shares} color={COLORS.secondary} />
+                  <StatCard label="Abonnés" value={project.subscribers} color={COLORS.gold} />
+                  <StatCard label="Vues" value={project.views} color={COLORS.success} />
+                  <StatCard label="CP cumulés" value={Math.round(project.support_score || 0)} color="#0EA5A4" />
+                </View>
+                <Text style={[styles.tabSectionTitle, { marginTop: SPACING.lg }]}>Derniers 30 jours</Text>
+                <View style={styles.statsGrid}>
+                  {Object.keys(interactions30d).length === 0 ? (
+                    <Text style={styles.empty}>Aucune interaction sur les 30 derniers jours.</Text>
+                  ) : (
+                    Object.entries(interactions30d).map(([k, v]) => (
+                      <StatCard key={k} label={k} value={v as number} color={COLORS.primary} />
+                    ))
+                  )}
+                </View>
+              </View>
+            )}
 
             {/* Comments */}
             <Text style={styles.section}>Commentaires ({project.comments_count})</Text>
@@ -315,6 +571,48 @@ function Stat({ label, value }: { label: string; value: string }) {
     <View style={{ flex: 1, alignItems: "flex-start" }}>
       <Text style={{ fontFamily: FONT.data, color: COLORS.textPrimary, fontSize: 16 }}>{value}</Text>
       <Text style={{ fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2 }}>{label}</Text>
+    </View>
+  );
+}
+
+function StatCard({ label, value, color }: { label: string; value: number | string; color: string }) {
+  return (
+    <View style={[styles.statCard, { borderLeftColor: color }]}>
+      <Text style={styles.statCardValue}>{typeof value === "number" ? value.toLocaleString() : value}</Text>
+      <Text style={styles.statCardLabel} numberOfLines={1}>{label}</Text>
+    </View>
+  );
+}
+
+function MediaRow({ item, icon, canDelete, onDelete }: { item: any; icon: React.ReactNode; canDelete?: boolean; onDelete?: () => void }) {
+  const openItem = async () => {
+    if (!item.url) return;
+    try {
+      if (item.url.startsWith("data:")) {
+        // base64 — open in WebBrowser if HTTP, else show alert (cannot navigate to data: URL directly)
+        Alert.alert("Aperçu", item.label || "Document", [{ text: "OK" }]);
+        return;
+      }
+      await WebBrowser.openBrowserAsync(item.url);
+    } catch {
+      Linking.openURL(item.url);
+    }
+  };
+  return (
+    <View style={styles.mediaRow}>
+      <View style={styles.mediaIcon}>{icon}</View>
+      <View style={{ flex: 1 }}>
+        <Text style={styles.mediaLabel} numberOfLines={1}>{item.label || "Sans titre"}</Text>
+        {!!item.uploaded_at && <Text style={styles.mediaDate}>{new Date(item.uploaded_at).toLocaleDateString("fr")}</Text>}
+      </View>
+      <TouchableOpacity onPress={openItem} style={styles.mediaOpen}>
+        <ExternalLink color={COLORS.primary} size={16} />
+      </TouchableOpacity>
+      {canDelete && onDelete && (
+        <TouchableOpacity onPress={onDelete} style={styles.mediaDelete}>
+          <Trash2 color={COLORS.error} size={16} />
+        </TouchableOpacity>
+      )}
     </View>
   );
 }
@@ -488,4 +786,44 @@ const styles = StyleSheet.create({
 
   financialsBtn: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, marginTop: SPACING.md, paddingVertical: 10, borderRadius: RADIUS.pill, borderWidth: 1, borderColor: COLORS.primary, backgroundColor: COLORS.primaryMuted },
   financialsText: { fontFamily: FONT.bold, color: COLORS.primary, fontSize: 12 },
+
+  // Tab navigation
+  tabBar: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: SPACING.lg, padding: 4, backgroundColor: COLORS.surface, borderRadius: RADIUS.md, borderWidth: 1, borderColor: COLORS.border },
+  tabBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, paddingVertical: 8, borderRadius: RADIUS.sm, flexGrow: 1 },
+  tabBtnActive: { backgroundColor: COLORS.primaryMuted },
+  tabLabel: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11 },
+  tabLabelActive: { color: COLORS.primary, fontFamily: FONT.bold },
+  tabSectionTitle: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 16, marginTop: SPACING.lg, marginBottom: SPACING.sm },
+  tabHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: SPACING.lg },
+
+  addBtn: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: SPACING.md, paddingVertical: 8, borderRadius: RADIUS.pill, backgroundColor: COLORS.primary },
+  addBtnText: { fontFamily: FONT.bold, color: COLORS.textInverse, fontSize: 12 },
+
+  // Media row (docs / videos list)
+  mediaRow: { flexDirection: "row", alignItems: "center", gap: SPACING.md, paddingVertical: 10, paddingHorizontal: SPACING.sm, borderRadius: RADIUS.md, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, marginBottom: 6 },
+  mediaIcon: { width: 36, height: 36, borderRadius: 18, backgroundColor: COLORS.surfaceElevated, alignItems: "center", justifyContent: "center" },
+  mediaLabel: { fontFamily: FONT.semibold, color: COLORS.textPrimary, fontSize: 13 },
+  mediaDate: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 10, marginTop: 2 },
+  mediaOpen: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: COLORS.primaryMuted },
+  mediaDelete: { width: 32, height: 32, borderRadius: 16, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(239,68,68,0.12)", marginLeft: 6 },
+
+  // Images grid
+  imagesGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  imageCell: { flexBasis: "31%", flexGrow: 1, position: "relative" },
+  imageThumb: { width: "100%", aspectRatio: 1, borderRadius: RADIUS.sm, backgroundColor: COLORS.surfaceElevated },
+  imageCaption: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 10, marginTop: 4 },
+  imageDelete: { position: "absolute", top: 4, right: 4, width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.6)" },
+
+  // Activity events
+  eventRow: { flexDirection: "row", gap: SPACING.md, paddingVertical: 10, borderBottomWidth: 1, borderColor: COLORS.border },
+  eventIcon: { fontSize: 20 },
+  eventTitle: { fontFamily: FONT.bold, color: COLORS.textPrimary, fontSize: 13 },
+  eventSub: { fontFamily: FONT.medium, color: COLORS.textSecondary, fontSize: 12, marginTop: 2 },
+  eventTime: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 10, marginTop: 4 },
+
+  // Stats grid
+  statsGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  statCard: { flexBasis: "48%", flexGrow: 1, padding: SPACING.sm, paddingLeft: SPACING.md, borderRadius: RADIUS.sm, backgroundColor: COLORS.surface, borderWidth: 1, borderColor: COLORS.border, borderLeftWidth: 4 },
+  statCardValue: { fontFamily: FONT.display, color: COLORS.textPrimary, fontSize: 22 },
+  statCardLabel: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginTop: 2, textTransform: "capitalize" },
 });

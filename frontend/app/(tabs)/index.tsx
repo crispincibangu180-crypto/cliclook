@@ -285,6 +285,11 @@ function FeedItem({
           {item.title}
         </Text>
         <Text style={styles.creator}>par {item.creator_name}</Text>
+        {!!item.description && (
+          <Text style={styles.feedDescription} numberOfLines={2}>
+            {item.description}
+          </Text>
+        )}
 
         <View style={styles.scoreRow}>
           <Flame color={COLORS.primary} size={14} fill={COLORS.primary} />
@@ -451,6 +456,7 @@ const styles = StyleSheet.create({
   unlockText: { fontFamily: FONT.bold, color: COLORS.success, fontSize: 11 },
   title: { fontFamily: FONT.display, color: COLORS.textPrimary, fontSize: 24, lineHeight: 28, letterSpacing: -0.5, marginRight: 80 },
   creator: { fontFamily: FONT.medium, color: COLORS.textSecondary, fontSize: 13, marginTop: 4 },
+  feedDescription: { fontFamily: FONT.medium, color: COLORS.textSecondary, fontSize: 13, lineHeight: 18, marginTop: 8, marginRight: 80 },
   scoreRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 },
   score: { fontFamily: FONT.data, color: COLORS.primary, fontSize: 16 },
   scoreSub: { fontFamily: FONT.medium, color: COLORS.textTertiary, fontSize: 11, marginLeft: 2 },

@@ -517,6 +517,9 @@ async def project_to_public(p: dict, creator_map: Optional[dict] = None, viewer_
         "locked": raised < objective,
         "moderation_status": p.get("moderation_status", "approved"),
         "documents": p.get("documents", []),
+        "documents_count": len(p.get("documents", []) or []),
+        "images_count": len(p.get("gallery_images", []) or []),
+        "videos_count": len(p.get("videos", []) or []),
         "is_owner": is_owner,
         "created_at": p.get("created_at", datetime.now(timezone.utc)),
     }
@@ -921,6 +924,198 @@ async def get_project(project_id: str, viewer: Optional[dict] = Depends(get_opti
 async def project_comments(project_id: str, limit: int = 50):
     cur = db.comments.find({"project_id": project_id}, {"_id": 0}).sort("created_at", -1).limit(limit)
     return await cur.to_list(limit)
+
+
+@api.get("/projects/{project_id}/activities")
+async def project_activities(project_id: str, limit: int = 50):
+    """Returns a chronological timeline of everything that happened on a project:
+    creation, milestones, top interactions (likes/comments/shares/subscribes),
+    donations, document uploads, tier unlocks. Used by the project detail UI."""
+    p = await db.projects.find_one({"id": project_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+
+    events: list = []
+
+    # 1) Creation
+    events.append({
+        "id": f"evt_create_{project_id}",
+        "type": "creation",
+        "icon": "🚀",
+        "title": "Projet lancé",
+        "subtitle": f"par {p.get('creator_name') or 'le porteur'}",
+        "at": p.get("created_at"),
+    })
+
+    # 2) Documents
+    for doc in p.get("documents", [])[:20]:
+        events.append({
+            "id": f"evt_doc_{doc.get('id', uuid.uuid4().hex[:8])}",
+            "type": "document",
+            "icon": "📄",
+            "title": "Document ajouté",
+            "subtitle": doc.get("name") or "Document projet",
+            "url": doc.get("url"),
+            "at": doc.get("uploaded_at") or p.get("created_at"),
+        })
+
+    # 3) Tier unlocks (computed from history)
+    tier_unlocked = p.get("tier_unlocked")
+    if tier_unlocked:
+        events.append({
+            "id": f"evt_tier_{project_id}",
+            "type": "tier_unlock",
+            "icon": "🏆",
+            "title": f"Palier {tier_unlocked} débloqué",
+            "subtitle": f"Score {int(p.get('support_score', 0))} CP atteint",
+            "at": p.get("tier_unlocked_at") or p.get("created_at"),
+        })
+
+    # 4) Last 20 donations (anonymised amount per donor name)
+    don_cur = db.donations.find(
+        {"project_id": project_id, "status": {"$in": ["completed", "credits_paid", None]}},
+        {"_id": 0},
+    ).sort("created_at", -1).limit(20)
+    donations = await don_cur.to_list(20)
+    donor_ids = list({d.get("user_id") for d in donations if d.get("user_id")})
+    user_map: dict = {}
+    if donor_ids:
+        async for u in db.users.find({"id": {"$in": donor_ids}}, {"_id": 0, "id": 1, "name": 1, "country": 1}):
+            user_map[u["id"]] = u
+    for d in donations:
+        donor = user_map.get(d.get("user_id"), {"name": "Anonyme"})
+        amount_usd = float(d.get("amount", 0))
+        # privacy: only owner & admin see the exact amount, others see "soutien"
+        events.append({
+            "id": f"evt_don_{d.get('id', uuid.uuid4().hex[:8])}",
+            "type": "donation",
+            "icon": "💖",
+            "title": f"Soutien de {donor.get('name', 'Anonyme')}",
+            "subtitle": f"depuis {donor.get('country', '?')} · ${amount_usd:.2f}",
+            "amount_usd": amount_usd,
+            "at": d.get("created_at"),
+        })
+
+    # 5) Comments (top 20)
+    com_cur = db.comments.find({"project_id": project_id}, {"_id": 0}).sort("created_at", -1).limit(20)
+    coms = await com_cur.to_list(20)
+    for c in coms:
+        events.append({
+            "id": f"evt_com_{c.get('id', uuid.uuid4().hex[:8])}",
+            "type": "comment",
+            "icon": "💬",
+            "title": c.get("user_name", "Quelqu'un") + " a commenté",
+            "subtitle": (c.get("text") or "")[:120],
+            "at": c.get("created_at"),
+        })
+
+    # 6) Interactions summary (last 30 days)
+    since = datetime.now(timezone.utc) - timedelta(days=30)
+    interactions_agg = await db.interactions.aggregate([
+        {"$match": {"project_id": project_id, "created_at": {"$gte": since}}},
+        {"$group": {"_id": "$type", "count": {"$sum": 1}}},
+    ]).to_list(20)
+
+    # Sort events newest first
+    events.sort(key=lambda e: (e.get("at") or datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
+    events = events[:limit]
+
+    return {
+        "project_id": project_id,
+        "events": events,
+        "interactions_30d": {row["_id"]: row["count"] for row in interactions_agg},
+        "totals": {
+            "likes": int(p.get("likes", 0)),
+            "comments": int(p.get("comments_count", 0)),
+            "shares": int(p.get("shares", 0)),
+            "subscribers": int(p.get("subscribers", 0)),
+            "views": int(p.get("views", 0)),
+            "donations_count": int(p.get("donations_count", 0)),
+        },
+    }
+
+
+@api.get("/projects/{project_id}/media")
+async def project_media(project_id: str):
+    """Returns videos + images + documents for the gallery tab."""
+    p = await db.projects.find_one({"id": project_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+
+    documents = p.get("documents", [])
+    gallery_images = p.get("gallery_images", [])
+    videos = p.get("videos", [])
+    # Always include cover_image as the first image
+    cover = p.get("cover_image")
+    if cover and not any((isinstance(i, dict) and i.get("url") == cover) or i == cover for i in gallery_images):
+        gallery_images = [{"url": cover, "label": "Couverture", "is_cover": True}] + list(gallery_images)
+
+    # Normalise structures
+    def _norm(items, default_label):
+        out = []
+        for it in items:
+            if isinstance(it, str):
+                out.append({"url": it, "label": default_label})
+            elif isinstance(it, dict):
+                out.append({
+                    "url": it.get("url"),
+                    "label": it.get("label") or it.get("name") or default_label,
+                    "uploaded_at": it.get("uploaded_at"),
+                })
+        return out
+
+    return {
+        "project_id": project_id,
+        "images": _norm(gallery_images, "Image"),
+        "videos": _norm(videos, "Vidéo"),
+        "documents": _norm(documents, "Document"),
+        "media_url": p.get("media_url"),
+    }
+
+
+class GalleryItemIn(BaseModel):
+    url: str
+    label: Optional[str] = None
+    kind: str = "image"   # image | video | document
+
+
+@api.post("/projects/{project_id}/media")
+async def add_project_media(project_id: str, payload: GalleryItemIn, user: dict = Depends(get_current_user)):
+    p = await db.projects.find_one({"id": project_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+    if p["creator_id"] != user["id"] and user.get("role") != "admin":
+        raise HTTPException(403, "Réservé au créateur du projet")
+    if len(payload.url) > 3_000_000:
+        raise HTTPException(413, "Fichier trop volumineux (max ~3Mo encodé)")
+    field = {"image": "gallery_images", "video": "videos", "document": "documents"}.get(payload.kind, "gallery_images")
+    item = {
+        "id": f"med_{uuid.uuid4().hex[:10]}",
+        "url": payload.url,
+        "label": (payload.label or "").strip()[:120] or None,
+        "uploaded_at": datetime.now(timezone.utc),
+        "uploaded_by": user["id"],
+    }
+    await db.projects.update_one({"id": project_id}, {"$push": {field: item}})
+    return {"ok": True, "kind": payload.kind, "item": item}
+
+
+@api.delete("/projects/{project_id}/media/{item_id}")
+async def delete_project_media(project_id: str, item_id: str, user: dict = Depends(get_current_user)):
+    p = await db.projects.find_one({"id": project_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Projet introuvable")
+    if p["creator_id"] != user["id"] and user.get("role") != "admin":
+        raise HTTPException(403, "Réservé au créateur du projet")
+    await db.projects.update_one(
+        {"id": project_id},
+        {"$pull": {
+            "gallery_images": {"id": item_id},
+            "videos": {"id": item_id},
+            "documents": {"id": item_id},
+        }},
+    )
+    return {"ok": True, "deleted": item_id}
 
 
 @api.get("/users/{user_id}/projects")

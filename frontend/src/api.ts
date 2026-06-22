@@ -134,6 +134,12 @@ export const api = {
   getProject: (id: string) => request(`/projects/${id}`),
   createProject: (body: any) => request("/projects", { method: "POST", body }),
   projectComments: (id: string) => request(`/projects/${id}/comments`, { auth: false }),
+  projectActivities: (id: string) => request(`/projects/${id}/activities`),
+  projectMedia: (id: string) => request(`/projects/${id}/media`),
+  addProjectMedia: (id: string, body: { url: string; kind: "image" | "video" | "document"; label?: string }) =>
+    request(`/projects/${id}/media`, { method: "POST", body }),
+  deleteProjectMedia: (id: string, item_id: string) =>
+    request(`/projects/${id}/media/${item_id}`, { method: "DELETE" }),
   userProjects: (userId: string) => request(`/users/${userId}/projects`),
 
   // interactions
