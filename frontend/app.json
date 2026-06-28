@@ -23,8 +23,9 @@
         "backgroundColor": "#0B0C10"
       },
       "edgeToEdgeEnabled": true,
-      "package": "com.cliclook.app",
-      "playStoreUrl": "https://play.google.com/store/apps/details?id=com.cliclook.app",
+      "package": "app.emergent.compliancehub66617ce11b3",
+      "resizeableActivity": true,
+      "playStoreUrl": "https://play.google.com/store/apps/details?id=app.emergent.compliancehub66617ce11b3",
       "permissions": [
         "android.permission.CAMERA",
         "android.permission.READ_EXTERNAL_STORAGE",
@@ -38,10 +39,19 @@
         {
           "action": "VIEW",
           "autoVerify": true,
-          "data": [{ "scheme": "https", "host": "cliclook.app" }],
-          "category": ["BROWSABLE", "DEFAULT"]
+          "data": [
+            {
+              "scheme": "https",
+              "host": "cliclook.app"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
         }
-      ]
+      ],
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro",
@@ -68,7 +78,8 @@
           "defaultChannel": "default"
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-video"
     ],
     "experiments": {
       "typedRoutes": true
