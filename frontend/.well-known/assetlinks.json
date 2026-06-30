@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.emergent.compliancehub66617ce11b3",
+      "sha256_cert_fingerprints": [
+        "56:3C:88:04:4E:23:41:79:37:5A:42:F5:33:1D:2E:2D:A8:7A:BA:0E:68:BE:78:B2:AF:F1:6F:5C:47:CA:E4:75"
+      ]
+    }
+  }
+]
+
